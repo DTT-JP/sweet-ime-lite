@@ -1,0 +1,16 @@
+[Addon]
+Name=Sweet IME
+Name[ja]=Sweet IME
+Category=InputMethod
+Version=@PROJECT_VERSION@
+Library=sweetime
+Type=SharedLibrary
+OnDemand=True
+Configurable=True
+
+[Addon/Dependencies]
+0=core:5.0.0
+
+# The on-screen keyboard service (io.github.sweetime.Keyboard1) needs it.
+[Addon/OptionalDependencies]
+0=dbus

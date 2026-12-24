@@ -1,0 +1,119 @@
+name: _android (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      ref:          { type: string,  default: '' }
+      variant:      { type: string,  required: true, description: 'debug | release' }
+      version-name: { type: string,  required: true }
+      version-code: { type: string,  required: true }
+      apk-name:     { type: string,  required: true }
+      artifact:     { type: string,  default: 'android' }
+      require-key:  { type: boolean, default: false, description: 'リリース鍵での署名を必須にする（Secrets 必須）' }
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android ${{ inputs.variant }} build
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.ref }}' }
+
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+
+      # android-actions/setup-android は新しいランナー画像で `sdkmanager tools` が失敗するため使わない。
+      # ランナー付属の Android SDK のライセンスに同意し、必要なパッケージだけ入れる。
+      - name: Install Android SDK packages (android-27 / android-36 / build-tools 36.0.0 / NDK r27c)
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          SDKM="$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n1)"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "platforms;android-27" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" --version | head -n1
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: armv7-linux-androideabi
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Fetch dictionary and ZenzLite v2 model (GitHub Release assets-v1 or ASSETS_BASE_URL)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # 未設定なら GitHub Release assets-v1（DTT-JP/sweet-ime-lite）から取得。
+          # リポジトリ変数 ASSETS_BASE_URL を設定すると 1 変数で Hugging Face 等に切り替わる:
+          #   https://huggingface.co/DTT-JP/sweet-ime-lite-assets/resolve/main
+          ASSETS_BASE_URL: ${{ vars.ASSETS_BASE_URL }}
+        run: bash scripts/fetch-assets.sh
+
+      - name: Prepare signing key
+        id: sign
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "KEYSTORE_PATH=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+            echo "have_key=true" >> "$GITHUB_OUTPUT"
+            echo "署名: Secrets のキーストア (KEYSTORE_BASE64) を使用します"
+          elif [ "${{ inputs.require-key }}" = "true" ] || [ "${{ inputs.variant }}" = "release" ]; then
+            echo "::error::リリース用キーストア (KEYSTORE_BASE64) が未設定です。Settings → Secrets and variables → Actions に KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD を登録してください（docs/SECRETS_SETUP.md）。"
+            exit 1
+          else
+            echo "have_key=false" >> "$GITHUB_OUTPUT"
+            echo "署名: KEYSTORE_BASE64 未設定のため、デバッグ用キーストアを生成して署名します"
+          fi
+
+      - name: Host tests (Rust)
+        run: |
+          cargo test -p sweet-android --lib
+          cargo test -p sweet-engine --lib
+
+      - name: Host tests (JVM + source guards)
+        run: |
+          bash tools/aquos_keys_test.sh
+          bash tools/java_parser_test.sh
+
+      - name: Build APK (armeabi-v7a / API 27)
+        env:
+          VERSION: ${{ inputs.version-name }}
+          VERSION_CODE: ${{ inputs.version-code }}
+          APK_NAME: ${{ inputs.apk-name }}
+        run: bash scripts/build-aquos.sh
+
+      - name: Verify JNI symbols and API 27 guards
+        run: |
+          python3 tools/verify_jni.py . build/aquos/work/lib/armeabi-v7a/libsweet_android.so
+          ANDROID27_JAR="$ANDROID_HOME/platforms/android-27/android.jar"
+          python3 tools/api27_verify.py build/aquos/work/classes "$ANDROID27_JAR" android/app/src
+          python3 tools/verify_api27_guards.py build/aquos/work/classes "$ANDROID27_JAR" android/app/src
+
+      - name: Verify APK signature and alignment
+        env:
+          APK_NAME: ${{ inputs.apk-name }}
+        run: |
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)"
+          APK="build/aquos/out/$APK_NAME"
+          test -f "$APK"
+          "$BT/apksigner" verify --verbose --print-certs "$APK"
+          "$BT/zipalign" -c -p 4 "$APK" && echo "zipalign -c -p 4: OK"
+
+      - name: Collect artifacts (APK + SHA-256)
+        env:
+          APK_NAME: ${{ inputs.apk-name }}
+        run: |
+          mkdir -p dist
+          cp "build/aquos/out/$APK_NAME" "dist/$APK_NAME"
+          (cd dist && sha256sum "$APK_NAME" > "$APK_NAME.sha256" && cat "$APK_NAME.sha256")
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with: { name: '${{ inputs.artifact }}', path: dist/*, if-no-files-found: error }

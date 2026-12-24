@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Issue を作る前に読んでください
+    url: https://github.com/DTT-JP/sweet-ime-lite/blob/main/CONTRIBUTING.md#issue-を作る
+    about: 1 つの Issue には 1 つの問題だけを書いてください。別の問題を既存の Issue に追記しないでください。テンプレートに合わない Issue は閉じることがあります。
+  - name: 最新のリリース（APK のダウンロード）
+    url: https://github.com/DTT-JP/sweet-ime-lite/releases
+    about: SweetIME Lite（AQUOSケータイ3 向け）のリリース一覧です。

@@ -1,0 +1,76 @@
+name: 変換ミス報告
+description: かな漢字変換の誤り・候補の順序などを報告する
+title: "[変換] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        変換精度の改善に直結する報告です。ありがとうございます。
+        ※ 実在の人名・住所など、個人を特定できる文はそのまま貼らず、置き換えてください。
+        ※ 1 つの Issue には 1 つの問題だけを書いてください。別の問題は既存の Issue に追記せず、新しい Issue にしてください（[Issue のルール](https://github.com/DTT-JP/sweet-ime-lite/blob/main/CONTRIBUTING.md#issue-を作る)）。
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 端末・プラットフォーム
+      description: 当てはまるものをすべて選んでください。
+      multiple: true
+      options:
+        - AQUOSケータイ3（805SH / 806SH、Android 8.1 / API 27）
+        - Android（その他）
+        - 変換エンジン・辞書（共通）
+        - その他
+    validations:
+      required: true
+  - type: input
+    id: ime_version
+    attributes:
+      label: SweetIME Lite のバージョン
+      placeholder: "例: v2.4.0-aquos3"
+    validations:
+      required: true
+  - type: dropdown
+    id: ai_rerank
+    attributes:
+      label: AI リランキング（ZenzLite v2）
+      options:
+        - 有効（ZenzLite v2）
+        - 無効（辞書のみ）
+        - わからない
+    validations:
+      required: true
+  - type: input
+    id: input_kana
+    attributes:
+      label: 入力した読み
+      placeholder: "例: さんぜんえん"
+    validations:
+      required: true
+  - type: input
+    id: expected
+    attributes:
+      label: 期待した変換
+      placeholder: "例: 三千円"
+    validations:
+      required: true
+  - type: input
+    id: actual
+    attributes:
+      label: 実際に出た変換（第一候補）
+      placeholder: "例: 三千縁"
+    validations:
+      required: true
+  - type: textarea
+    id: context_sentence
+    attributes:
+      label: 前後の文脈
+      description: 文の中で変換した場合は、文全体があると再現しやすくなります（カーソル位置も分かれば）。
+    validations:
+      required: false
+  - type: textarea
+    id: context
+    attributes:
+      label: 補足
+      description: 文節の区切り位置、学習が効いていたか、など気づいた点があれば。
+    validations:
+      required: false

@@ -1,0 +1,145 @@
+name: Release
+
+# タグ v* の push（または手動実行）で:
+#   バージョン決定 → ビルド・全検証 → リリース鍵で署名 → GitHub Release
+#   （SweetIME-Android.apk / SweetIME-Lite-<version>-armv7a.zip / SHA256SUMS.txt）
+# 途中で失敗したらリリースしない。
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'リリースするバージョン（例: 2.4.0-aquos3。空ならタグ、それも無ければ Cargo.toml から）'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      code: ${{ steps.v.outputs.code }}
+      sha: ${{ steps.v.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - id: v
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ] && [ -n "$INPUT_VERSION" ]; then
+            VERSION="$INPUT_VERSION"
+          elif [ "$EVENT" = "push" ]; then
+            VERSION="$GITHUB_REF_NAME"
+          else
+            VERSION="$(sed -nE '/^\[workspace\.package\]/,/^\[/ s/^version *= *"([^"]+)".*/\1/p' Cargo.toml | head -n1)-aquos3"
+          fi
+          VERSION="${VERSION#v}"
+          [ -n "$VERSION" ] || { echo "::error::バージョンを決められませんでした"; exit 1; }
+          CORE="${VERSION%%-*}"
+          IFS=. read -r MAJ MIN PAT <<< "$CORE"
+          MAJ="${MAJ//[!0-9]/}"; MIN="${MIN//[!0-9]/}"; PAT="${PAT//[!0-9]/}"
+          MAJ="${MAJ:-0}"; MIN="${MIN:-0}"; PAT="${PAT:-0}"
+          CODE=$(( 10#$MAJ * 10000 + 10#$MIN * 100 + 10#$PAT ))
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "release: v$VERSION (versionCode=$CODE)"
+
+  android:
+    needs: version
+    uses: ./.github/workflows/_android.yml
+    secrets: inherit
+    with:
+      ref: ${{ needs.version.outputs.sha }}
+      variant: release
+      version-name: ${{ needs.version.outputs.version }}
+      version-code: ${{ needs.version.outputs.code }}
+      apk-name: SweetIME-Android.apk
+      artifact: android-release
+      require-key: true
+
+  publish:
+    needs: [version, android]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, ref: '${{ needs.version.outputs.sha }}' }
+
+      - uses: actions/download-artifact@v4
+        with: { name: android-release, path: out }
+
+      - name: Package ZIP + SHA256SUMS.txt
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cd out
+          rm -f *.sha256
+          python3 - "$VERSION" <<'EOF'
+          import sys, zipfile
+          v = sys.argv[1]
+          src = 'SweetIME-Android.apk'
+          dst = f'SweetIME-Lite-{v}-armv7a.zip'
+          with zipfile.ZipFile(dst, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+              zi = zipfile.ZipInfo(src, date_time=(2026, 12, 24, 0, 0, 0))
+              zi.compress_type = zipfile.ZIP_DEFLATED
+              with open(src, 'rb') as f:
+                  z.writestr(zi, f.read(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
+          with zipfile.ZipFile(dst) as z:
+              assert z.testzip() is None
+          print('zip:', dst)
+          EOF
+          sha256sum SweetIME-Android.apk *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Release notes
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          PREV="$(git describe --tags --abbrev=0 'HEAD^' 2>/dev/null || true)"
+          {
+            echo "## SweetIME Lite v${VERSION}"
+            echo
+            echo "AQUOSケータイ3（Android 8.1 / API 27 / armeabi-v7a）向け Sweet IME fork のリリース。"
+            echo
+            echo "### アセット"
+            echo
+            echo "- \`SweetIME-Android.apk\` — リリース署名済み APK（端末に直接インストール）"
+            echo "- \`SweetIME-Lite-${VERSION}-armv7a.zip\` — 上記 APK を 1 つ入れた ZIP（スマホのブラウザ・ファイル管理アプリ向け）"
+            echo "- \`SHA256SUMS.txt\` — SHA-256 一覧"
+            echo
+            echo "### 変更"
+            echo
+            if [ -n "$PREV" ]; then
+              git log --pretty='- %s' "${PREV}..HEAD"
+            else
+              git log -20 --pretty='- %s'
+            fi
+          } > notes.md
+          cat notes.md
+
+      - name: Tag + GitHub Release
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          SHA: ${{ needs.version.outputs.sha }}
+        run: |
+          TAG="v$VERSION"
+          gh release delete "$TAG" --cleanup-tag --yes 2>/dev/null || true
+          git push origin ":refs/tags/$TAG" 2>/dev/null || true
+          gh release create "$TAG" out/* \
+            --target "$SHA" \
+            --title "SweetIME Lite $TAG" \
+            --notes-file notes.md \
+            --latest

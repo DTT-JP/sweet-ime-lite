@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SweetIME Lite</string>
+    <string name="subtype_ja">日本語 (ケータイ入力/QWERTY)</string>
+    <!-- In-app update source: GitHub repository (owner/name) whose Releases are
+         checked by Updater.java. Change this one line if the repo is renamed. -->
+    <string name="sweetime_update_repo">DTT-JP/sweet-ime-lite</string>
+</resources>

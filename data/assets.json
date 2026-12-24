@@ -1,0 +1,46 @@
+{
+  "repository": "DTT-JP/sweet-ime-lite",
+  "description": "Dictionary and ZenzLite v2 model fetched into data/ by scripts/fetch-assets.sh",
+  "fetch_script": "scripts/fetch-assets.sh",
+  "verify": "SHA-256 and byte size are checked by scripts/fetch-assets.sh",
+  "hosting": {
+    "github_release": {
+      "repo": "DTT-JP/sweet-ime-lite",
+      "tag": "assets-v1",
+      "url_template": "https://github.com/DTT-JP/sweet-ime-lite/releases/download/assets-v1/{asset}"
+    },
+    "huggingface": {
+      "repo": "DTT-JP/sweet-ime-lite-assets",
+      "base_url": "https://huggingface.co/DTT-JP/sweet-ime-lite-assets/resolve/main",
+      "short_base_url": "https://hf.co/DTT-JP/sweet-ime-lite-assets/resolve/main",
+      "env": "ASSETS_BASE_URL",
+      "url_template": "{ASSETS_BASE_URL}/{asset}"
+    }
+  },
+  "files": [
+    {
+      "dest": "data/system-aquos.dict",
+      "asset": "d7000_k1024r.dict",
+      "bytes": 17242768,
+      "sha256": "3155feed52073751f7a6767652ed395aab9e456f285c192cc0c287113259f4d0",
+      "required": true,
+      "note": "POS 共クラスタ辞書 cost <= 7000（509,260 語 + POS 1,015）。APK 内では assets/system.dict"
+    },
+    {
+      "dest": "data/zenzlite.swz",
+      "asset": "xsmall-iq4-wte4-p384.swz",
+      "bytes": 12787392,
+      "sha256": "8a808e3fa59f328238049b4305a53c51ec12f9df64ea307904622b618466ac0a",
+      "required": true,
+      "note": "zenz-v3.1-xsmall の IQ4_XS（wte 共有）+ n_positions=384。APK 内では assets/zenzlite.swz"
+    },
+    {
+      "dest": "data/system.dict",
+      "asset": "system.dict",
+      "bytes": 86552617,
+      "sha256": "3431e97fe8d9575f767ddc1a7888ef3c525a32deaa871d1733c489d87d781e03",
+      "required": false,
+      "note": "上流フル辞書（任意・--with-full-dict で取得）"
+    }
+  ]
+}

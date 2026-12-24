@@ -1,0 +1,59 @@
+[package]
+name = "sweet-settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Settings app for Sweet IME"
+
+[[bin]]
+name = "sweet-settings"
+path = "src/main.rs"
+
+[dependencies]
+sweet-engine = { path = "../engine" }
+sweet-ui = { path = "../ui" }
+sweet-sign = { path = "../sign" }
+
+serde_json = "1.0.154"
+sha2 = "0.11.1"
+ed25519-dalek = "3"
+base64 = "0.22"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rfd = "0.15"
+raw-window-handle = "0.6"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+rfd = "0.15"
+sweet-core-ipc = { path = "../core-ipc" }
+windows-core = "0.101"
+windows-numerics = "0.101"
+windows = { version = "0.101", features = [
+    "Foundation",
+    "Graphics_Effects",
+    "System",
+    "UI_Composition_Desktop",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Composition",
+    "Win32_System_WinRT_Graphics_Direct2D",
+    "Win32_UI_Controls",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+embed-resource = "3.0.12"

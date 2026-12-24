@@ -1,0 +1,48 @@
+name: PR to main
+
+# main への PR（このリポジトリの dev からのみ）。
+# 1. 送り元チェック → 2. ビルド・全検証（デバッグ署名 APK を成果物に）→ ゲート
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-main-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  source:
+    name: 1. dev からの PR か
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          if [ "${{ github.event.pull_request.head.repo.full_name }}" != "${{ github.repository }}" ] || [ "${{ github.head_ref }}" != "dev" ]; then
+            echo "::error::main へマージできるのは、このリポジトリの dev ブランチからの PR だけです（今回の送り元: ${{ github.event.pull_request.head.repo.full_name }}:${{ github.head_ref }}）。"
+            exit 1
+          fi
+
+  android:
+    name: 2. ビルド・検証 (debug)
+    needs: source
+    uses: ./.github/workflows/_android.yml
+    with:
+      ref: ${{ github.event.pull_request.head.sha }}
+      variant: debug
+      version-name: pr-${{ github.event.pull_request.number }}
+      version-code: '1'
+      apk-name: SweetIME-Lite-pr-${{ github.event.pull_request.number }}.apk
+      artifact: android-pr-main
+
+  gate:
+    name: Main gate
+    if: always()
+    needs: [source, android]
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo '${{ toJSON(needs) }}'
+          [ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}" = "false" ]

@@ -1,0 +1,26 @@
+Mozc OSS dictionary (system dictionary base)
+
+Sweet IME's system dictionary is compiled from the Mozc OSS dictionary:
+  https://github.com/google/mozc
+  commit 1527a4cd1217cec4611cd4bc8d46f8c66ea79e6a
+  path: src/data/dictionary_oss
+together with SudachiDict (see sudachidict.txt).
+
+Mozc is distributed under the Apache License, Version 2.0
+(https://www.apache.org/licenses/LICENSE-2.0). The Mozc repository carries
+the license notices for the dictionary sources it includes (including
+IPADic / NAIST and the Okinawa dictionary).
+
+Changes made by Sweet IME: entries are compiled into the SWDICT01 system
+dictionary format (readings converted to hiragana, parts of speech mapped,
+new connection costs assigned), and SudachiDict nouns and interjections are
+added (see sudachidict.txt).
+
+Changes made by this AQUOSケータイ3 fork (data/system-aquos.dict):
+  - Kept the 509,260 entries with cost <= 7000.
+  - Reduced the part-of-speech connection matrix from 2,672 to 1,015
+    classes by co-clustering (k-means followed by transition-weighted
+    refinement); passage costs of the clustered matrix are preserved in
+    aggregate. Output is a standard SWDICT01 file readable by the engine
+    without modification.
+  - The file is bundled in the APK as assets/system.dict.

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Classic garakei settings theme: flat light rows, no Material, and a
+         dark solid system status / navigation bar with bright white icons
+         (API 27: light status bar icons are explicitly OFF). -->
+    <style name="GarakeiSettings" parent="@android:style/Theme.Holo.Light.NoActionBar">
+        <item name="android:windowBackground">#FFFFFFFF</item>
+        <item name="android:colorBackground">#FFFFFFFF</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">#FF111827</item>
+        <item name="android:navigationBarColor">#FF111827</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>

@@ -1,0 +1,93 @@
+name: Dev pre-release
+
+# dev が更新されるたびに、APK 付きの Pre-release（タグ dev-<short sha>）を作る。
+# Secrets があればリリース鍵、無ければデバッグ鍵で署名する。
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dev-release
+  cancel-in-progress: true
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.v.outputs.sha }}
+      short: ${{ steps.v.outputs.short }}
+      version: ${{ steps.v.outputs.version }}
+      code: ${{ steps.v.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - id: v
+        run: |
+          sha="$(git rev-parse HEAD)"
+          short="$(printf '%s' "$sha" | cut -c1-8)"
+          count="$(git rev-list --count HEAD)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "short=$short" >> "$GITHUB_OUTPUT"
+          echo "version=dev-$short" >> "$GITHUB_OUTPUT"
+          echo "code=$count" >> "$GITHUB_OUTPUT"
+          echo "dev build: dev-$short (versionCode=$count)"
+
+  android:
+    needs: version
+    uses: ./.github/workflows/_android.yml
+    secrets: inherit
+    with:
+      ref: ${{ needs.version.outputs.sha }}
+      variant: debug
+      version-name: dev-${{ needs.version.outputs.short }}
+      version-code: ${{ needs.version.outputs.code }}
+      apk-name: SweetIME-Lite-dev-${{ needs.version.outputs.short }}.apk
+      artifact: android-dev
+
+  publish:
+    needs: [version, android]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, ref: '${{ needs.version.outputs.sha }}' }
+
+      - uses: actions/download-artifact@v4
+        with: { name: android-dev, path: out }
+
+      - name: SHA-256
+        run: |
+          cd out
+          rm -f *.sha256
+          sha256sum *.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Release notes
+        run: |
+          {
+            echo "## SweetIME Lite 開発版 \`dev-${{ needs.version.outputs.short }}\`"
+            echo
+            echo "- commit: \`${{ needs.version.outputs.sha }}\`"
+            echo "- 署名: Secrets のリリース鍵（未設定のあいだはデバッグ鍵）"
+            echo "- インストール: 下の APK を端末で開く（開発版なので上書き前に既存版を確認）"
+            echo
+            echo "### 最近の変更"
+            echo
+            git log -10 --pretty='- %s (`%h`)'
+          } > notes.md
+
+      - name: Publish pre-release
+        run: |
+          TAG="dev-${{ needs.version.outputs.short }}"
+          gh release delete "$TAG" --cleanup-tag --yes 2>/dev/null || true
+          gh release create "$TAG" out/* \
+            --target '${{ needs.version.outputs.sha }}' \
+            --title "SweetIME Lite $TAG" \
+            --notes-file notes.md \
+            --prerelease

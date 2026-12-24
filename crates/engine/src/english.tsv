@@ -1,0 +1,299 @@
+# Spelling	Kana candidate (optional)
+# English words typed as their spelling ("google", "iphone"). Typed letters
+# are matched case-insensitively, ignoring spaces, dots and hyphens in the
+# spelling. These are not dictionary entries: they are only offered when the
+# typed keys spell the word, or when the reading of the kana candidate is
+# typed (えぬびでぃあ gives エヌビディア, then NVIDIA). Spellings that are
+# ordinary romaji are kept only when they read as the kana candidate
+# (amazon reads アマゾン) or as no Japanese word (nvidia reads んゔぃぢあ),
+# so Japanese input is not taken over (leave out line, ruby).
+Google	グーグル
+Amazon	アマゾン
+Gmail	ジーメール
+Twitter	ツイッター
+Facebook	フェイスブック
+Instagram	インスタグラム
+Twitch	ツイッチ
+Reddit	レディット
+Wikipedia	ウィキペディア
+pixiv	ピクシブ
+BOOTH	ブース
+Netflix	ネットフリックス
+Spotify	スポティファイ
+Apple	アップル
+iPhone	アイフォン
+iPad	アイパッド
+Android	アンドロイド
+Microsoft	マイクロソフト
+Windows	ウィンドウズ
+Chrome	クローム
+Firefox	ファイアフォックス
+Edge	エッジ
+Outlook	アウトルック
+Excel	エクセル
+Word	ワード
+PowerPoint	パワーポイント
+OneDrive	ワンドライブ
+Teams	チームズ
+Copilot	コパイロット
+Dropbox	ドロップボックス
+Slack	スラック
+Zoom	ズーム
+Claude	クロード
+Obsidian	オブシディアン
+Canva	キャンバ
+Photoshop	フォトショップ
+Illustrator	イラストレーター
+Blender	ブレンダー
+Unity	ユニティ
+Unreal Engine	アンリアルエンジン
+Steam	スチーム
+PlayStation	プレイステーション
+Xbox	エックスボックス
+Switch	スイッチ
+Minecraft	マインクラフト
+Fortnite	フォートナイト
+Apex	エーペックス
+VALORANT	ヴァロラント
+npm
+Svelte	スベルト
+Perl	パール
+# Hardware, services, AI and developer tools
+NVIDIA	エヌビディア
+GeForce	ジーフォース
+RTX
+AMD
+Ryzen	ライゼン
+Radeon	ラデオン
+Intel	インテル
+Qualcomm	クアルコム
+Snapdragon	スナップドラゴン
+Samsung	サムスン
+Pixel	ピクセル
+Sony	ソニー
+Nintendo	ニンテンドー
+Logicool	ロジクール
+Razer	レイザー
+Corsair	コルセア
+ASUS	エイスース
+Lenovo	レノボ
+Dell	デル
+Huawei	ファーウェイ
+Xiaomi	シャオミ
+Raspberry Pi	ラズベリーパイ
+Arduino	アルドゥイーノ
+Bluetooth	ブルートゥース
+Wi-Fi	ワイファイ
+HDMI
+Mac	マック
+MacBook	マックブック
+iMac	アイマック
+iOS
+AirPods	エアーポッズ
+Oculus	オキュラス
+SteamVR
+Steam Deck	スチームデック
+Epic Games	エピックゲームズ
+Roblox	ロブロックス
+Godot	ゴドー
+OBS
+Trello	トレロ
+Visual Studio	ビジュアルスタジオ
+IntelliJ	インテリジェイ
+JetBrains	ジェットブレインズ
+Xcode	エックスコード
+Gradle	グレードル
+Firebase	ファイアベース
+Vercel	バーセル
+Netlify	ネットリファイ
+Supabase	スーパベース
+Heroku	ヘロク
+Jenkins	ジェンキンス
+Ansible	アンシブル
+Kafka	カフカ
+Elasticsearch	エラスティックサーチ
+Prometheus	プロメテウス
+Podman	ポッドマン
+Midjourney	ミッドジャーニー
+Hugging Face	ハギングフェイス
+Stable Diffusion	ステーブルディフュージョン
+ComfyUI
+Ollama	オラマ
+DeepSeek	ディープシーク
+Mistral	ミストラル
+Qwen
+Grok	グロック
+Bluesky	ブルースカイ
+Misskey	ミスキー
+Mastodon	マストドン
+WhatsApp	ワッツアップ
+LinkedIn	リンクトイン
+Pinterest	ピンタレスト
+PayPal	ペイパル
+Qiita	キータ
+Wantedly	ウォンテッドリー
+# Common abbreviations and developer/office terms
+PC
+PR
+CI
+CD
+DB
+VR
+QR
+TV
+DM
+PM
+QA
+NG
+DX
+LP
+PV
+CV
+HR
+SSL
+TLS
+SSH
+DNS
+VPN
+URL
+CPU
+GPU
+RAM
+SSD
+USB
+PDF
+CSV
+PNG
+SVG
+SQL
+AWS
+GCP
+CLI
+GUI
+IDE
+SDK
+JWT
+CDN
+CSS
+XML
+YAML
+JSON
+TOML
+HTML
+DOM
+HTTP
+HTTPS
+TCP
+UDP
+gRPC
+CORS
+XSS
+CSRF
+ORM
+SaaS
+PaaS
+IaaS
+KPI
+OKR
+MVP
+RFC
+CEO
+CTO
+CFO
+COO
+OAuth
+REST
+REST API
+GraphQL
+WebSocket
+Redis
+PostgreSQL
+MySQL
+SQLite
+MongoDB
+DuckDB
+Lambda
+Docker
+Kubernetes
+Terraform
+Helm
+Grafana
+Sentry
+Cloudflare
+GitLab
+Figma
+Linear
+Stripe
+OpenAI
+Anthropic
+ChatGPT
+Cursor
+MCP
+LLM
+RAG
+WSL
+macOS
+iPadOS
+Linux
+Ubuntu
+Debian
+Fedora
+Proxmox
+NixOS
+Wayland
+fcitx5
+systemd
+tmux
+Neovim
+Vim
+Zsh
+Bash
+PowerShell
+Notion
+Nginx
+PNPM
+Vite
+React
+Vue
+FastAPI
+Django
+Flask
+Rails
+Spring
+Laravel
+SMTP
+IMAP
+LDAP
+SAML
+OIDC
+RBAC
+CRUD
+ETL
+CRM
+ERP
+CMS
+IoT
+BLE
+NFC
+LED
+OLED
+LCD
+HDR
+FPS
+DPI
+RGB
+JPEG
+WebP
+AVIF
+WAV
+FLAC
+HEVC
+ZIP
+GZIP
+ZSTD
+venv
+app
+tab
+bag
+bug
+log

@@ -1,0 +1,46 @@
+# Build outputs
+/target
+/build/
+/out
+/dist
+*.apk
+*.idsig
+
+# Local dictionary / model binaries (fetched by scripts/fetch-assets.sh; see ASSETS.md)
+/data/*.dict
+/data/*.swz
+/data/*.ctx
+/data/*.part
+
+# Upstream dictionary / model sources
+/third_party/mozc-data
+/third_party/sudachidict
+/third_party/zenz
+
+# Secrets and signing material — never commit these
+*.jks
+*.keystore
+*.pass
+*.pem
+*.p12
+*.pfx
+*.b64
+keystore.b64
+.env
+.env.*
+.wrangler/
+sweet-ime-signing*
+mldsa.seed
+mldsa.pub
+p384.key
+p384.pub
+/SECURITY-AUDIT.md
+
+# Tooling caches / OS noise
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+
+# NoCommitFiles
+ASSETS.md

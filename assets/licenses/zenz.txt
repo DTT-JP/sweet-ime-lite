@@ -1,0 +1,23 @@
+zenz-v3.1-xsmall / Sweet IME ZenzLite v2 model (assets/zenzlite.swz)
+
+Source model: Miwa-Keita/zenz-v3.1-xsmall
+  https://huggingface.co/Miwa-Keita/zenz-v3.1-xsmall
+  revision a728931c8b4867a53ca33d1ff3fe7360b0f15cd5
+Author: Miwa Keita
+License: Creative Commons Attribution-ShareAlike 4.0 International
+  https://creativecommons.org/licenses/by-sa/4.0/
+
+The model bundled in this APK (assets/zenzlite.swz) is a modified derivative
+of the source model above, packed with Sweet IME's `sweet-zenz-pack`:
+  - Transformer weight matrices quantized from F32 to GGML IQ4_XS
+    (4-bit block quantization, 136 bytes per 256 weights).
+  - Token embedding / output head (tied `wte`) also stored as IQ4_XS and
+    written once on disk for both tensors.
+  - Position-embedding table trimmed from 1024 to 384 rows (n_positions=384)
+    to fit the length of Sweet IME conversion prompts.
+  - Stored in the SWZENZ02 container format (header, F32 tensors, IQ4_XS
+    blocks), memory-mapped read-only by the app.
+
+Changes were made for on-device Japanese kana-kanji conversion on a
+low-memory Android phone (AQUOSケータイ3, 1 GB RAM, armeabi-v7a).
+This derivative is distributed under the same CC BY-SA 4.0 license.

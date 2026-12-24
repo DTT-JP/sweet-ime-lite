@@ -1,0 +1,11 @@
+* text=auto eol=lf
+*.def text eol=crlf
+
+# Binary assets
+*.png binary
+*.ico binary
+*.jpg binary
+*.dict binary
+*.swz binary
+*.apk binary
+*.zip binary

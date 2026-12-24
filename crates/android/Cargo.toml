@@ -1,0 +1,21 @@
+[package]
+name = "sweet-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "JNI bindings over the Sweet IME engine for the Android input method"
+
+[lib]
+name = "sweet_android"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+sweet-engine = { path = "../engine" }
+sweet-zenz = { path = "../zenz" }
+jni = "0.21"
+memmap2.workspace = true
+rayon = "1"
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
