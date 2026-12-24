@@ -1,16 +1,20 @@
 name: Release
 
-# タグ v* の push（または手動実行）で:
-#   バージョン決定 → ビルド・全検証 → リリース鍵で署名 → GitHub Release
+# main に dev がマージされたら（または手動実行で）自動で:
+#   バージョン決定 → ビルド・全検証 → リリース鍵で署名 → タグ付け + GitHub Release
 #   （SweetIME-Android.apk / SweetIME-Lite-<version>-armv7a.zip / SHA256SUMS.txt）
 # 途中で失敗したらリリースしない。
 on:
   push:
-    tags: ['v*']
+    branches: [main]
   workflow_dispatch:
     inputs:
       version:
-        description: 'リリースするバージョン（例: 2.4.0-aquos3。空ならタグ、それも無ければ Cargo.toml から）'
+        description: 'リリースするバージョン（例: 2.4.0-aquos3。空ならタグと Cargo.toml から自動決定）'
+        required: false
+        default: ''
+      sha:
+        description: '再リリースしたい main のコミット SHA（空なら最新）'
         required: false
         default: ''
 
@@ -30,7 +34,10 @@ jobs:
       sha: ${{ steps.v.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.sha || github.sha }}
+      - run: git fetch --tags --force
       - id: v
         env:
           EVENT: ${{ github.event_name }}
@@ -38,10 +45,28 @@ jobs:
         run: |
           if [ "$EVENT" = "workflow_dispatch" ] && [ -n "$INPUT_VERSION" ]; then
             VERSION="$INPUT_VERSION"
-          elif [ "$EVENT" = "push" ]; then
-            VERSION="$GITHUB_REF_NAME"
           else
-            VERSION="$(sed -nE '/^\[workspace\.package\]/,/^\[/ s/^version *= *"([^"]+)".*/\1/p' Cargo.toml | head -n1)-aquos3"
+            BASE="$(sed -nE '/^\[workspace\.package\]/,/^\[/ s/^version *= *"([^"]+)".*/\1/p' Cargo.toml | head -n1)"
+            [ -n "$BASE" ] || { echo "::error::Cargo.toml からバージョンを取得できませんでした"; exit 1; }
+            LATEST_TAG="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n1 || true)"
+            if [ -z "$LATEST_TAG" ]; then
+              VERSION="${BASE}-aquos3"
+            else
+              LVER="${LATEST_TAG#v}"
+              LCORE="${LVER%%-*}"
+              IFS=. read -r LMAJ LMIN LPAT <<< "$LCORE"
+              IFS=. read -r BMAJ BMIN BPAT <<< "$BASE"
+              LMAJ="${LMAJ//[!0-9]/}"; LMIN="${LMIN//[!0-9]/}"; LPAT="${LPAT//[!0-9]/}"
+              BMAJ="${BMAJ//[!0-9]/}"; BMIN="${BMIN//[!0-9]/}"; BPAT="${BPAT//[!0-9]/}"
+              if [ "$((10#${BMAJ:-0}))" -gt "$((10#${LMAJ:-0}))" ] || \
+                 { [ "$((10#${BMAJ:-0}))" -eq "$((10#${LMAJ:-0}))" ] && [ "$((10#${BMIN:-0}))" -gt "$((10#${LMIN:-0}))" ]; } || \
+                 { [ "$((10#${BMAJ:-0}))" -eq "$((10#${LMAJ:-0}))" ] && [ "$((10#${BMIN:-0}))" -eq "$((10#${LMIN:-0}))" ] && [ "$((10#${BPAT:-0}))" -gt "$((10#${LPAT:-0}))" ]; }; then
+                VERSION="${BASE}-aquos3"
+              else
+                NEXT_PAT=$(( 10#${LPAT:-0} + 1 ))
+                VERSION="${LMAJ}.${LMIN}.${NEXT_PAT}-aquos3"
+              fi
+            fi
           fi
           VERSION="${VERSION#v}"
           [ -n "$VERSION" ] || { echo "::error::バージョンを決められませんでした"; exit 1; }
