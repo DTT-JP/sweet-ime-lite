@@ -61,11 +61,28 @@ emoji = read('EmojiPanel.java')
 manifest = open(os.path.join(root, 'android/app/AndroidManifest.xml'), encoding='utf-8').read()
 
 # Consolidated single ケータイ設定 menu (12 rows, 1..9 * 0 #)
-for label in ['ケータイ設定', '入力方式', 'ZenzLite v2', '候補の行数', '学習機能',
+for label in ['ケータイ設定', '入力方式', '辞書・モデル切替', 'ZenzLite v2', '候補の行数', '学習機能',
               'クリア長押し', '文字キー（Shift）の割当', '試し打ち',
               'キーボード管理・有効化', 'キーボードを切り替え', 'ユーザー辞書',
               'アップデート確認', 'このアプリについて・診断']:
     assert label in settings, f'SettingsActivity missing consolidated row/page: {label}'
+
+# v3 「辞書・モデル切替」 sub-page (dictionary & model switching)
+store = read('AssetStore.java')
+catalog = read('AssetCatalog.java')
+for needle in ['辞書・モデル切替', 'AssetStore.applySelection', 'ACTION_OPEN_DOCUMENT',
+               '未取得', '使用中', 'AssetStore.downloadProfile', 'AssetStore.importUri',
+               'AssetStore.deleteOptional']:
+    assert needle in settings, f'SettingsActivity missing asset switch code: {needle}'
+for needle in ['Native.switchAssets', 'sw02_d7000_k1024r.dict', 'v3_xsmall-iq4wte-p192.swz',
+               'SHA-256', 'bundled-assets.stamp']:
+    assert needle in store or needle in catalog, f'AssetStore/AssetCatalog missing {needle}'
+assert 'static native String switchAssets(' in read('Native.java')
+assert 'static native String assetsInfo(' in read('Native.java')
+assert 'zenzliteActive' in read('SweetIme.java')
+assert 'AssetStore.ensureBundled' in ime and 'Native.switchAssets' in ime, \
+    'SweetIme.loadEngine must copy the bundled v3 assets and apply the saved profile'
+assert 'sw02_d7000_k1024r.dict' in catalog and 'v3_sweetzenz-iq4wte-p384.swz' in catalog
 
 # Old bloated pages / dead links removed
 for old in ['openPage(HOME)', 'aiPage(', 'themePage(', 'conversionPage(', 'keyboardPage(',

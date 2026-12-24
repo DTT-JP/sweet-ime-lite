@@ -14,9 +14,9 @@
 #   KEYSTORE_PASSWORD  password of KEYSTORE_PATH
 #   KEY_ALIAS          key alias in KEYSTORE_PATH (default: sweetaquos3)
 #   KEY_PASSWORD       key password (default: KEYSTORE_PASSWORD)
-#   VERSION            versionName (default: 2.4.0-aquos3)
-#   VERSION_CODE       versionCode (default: 20400)
-#   APK_NAME           output file name (default: SweetIME-AQUOS3-armv7a.apk)
+#   VERSION            versionName (default: 3.0.0-aquos3)
+#   VERSION_CODE       versionCode (default: 30000)
+#   APK_NAME           output file name (default: SweetIME-Lite-v3-armv7a.apk)
 #   WORK, OUT          work / output dirs (default: build/aquos/work, build/aquos/out)
 #   ASSETS_VERIFY      set to 0 to skip the SHA-256 check of the dictionary / ZenzLite model
 set -euo pipefail
@@ -24,9 +24,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK="${WORK:-$ROOT/build/aquos/work}"
 OUT="${OUT:-$ROOT/build/aquos/out}"
-VERSION="${VERSION:-2.4.0-aquos3}"
-VERSION_CODE="${VERSION_CODE:-20400}"
-APK_NAME="${APK_NAME:-SweetIME-AQUOS3-armv7a.apk}"
+VERSION="${VERSION:-3.0.0-aquos3}"
+VERSION_CODE="${VERSION_CODE:-30000}"
+APK_NAME="${APK_NAME:-SweetIME-Lite-v3-armv7a.apk}"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
@@ -102,11 +102,11 @@ echo "  clang=$CLANG"
 echo "  javac=$JAVAC"
 echo "  cargo=$(command -v cargo)"
 
-# ---- Assets (fetch with scripts/fetch-assets.sh; see ASSETS.md) ------------
+# ---- Assets (fetch with scripts/fetch-assets.sh; see data/assets.json) -----
 DICT="$ROOT/data/system-aquos.dict"
 MODEL="$ROOT/data/zenzlite.swz"
-[ -f "$DICT" ] || die "data/system-aquos.dict がありません。先に 'bash scripts/fetch-assets.sh' を実行してください（ASSETS.md 参照）"
-[ -f "$MODEL" ] || die "data/zenzlite.swz がありません。先に 'bash scripts/fetch-assets.sh' を実行してください（ASSETS.md 参照）"
+[ -f "$DICT" ] || die "data/system-aquos.dict がありません。先に 'bash scripts/fetch-assets.sh' を実行してください（data/assets.json 参照）"
+[ -f "$MODEL" ] || die "data/zenzlite.swz がありません。先に 'bash scripts/fetch-assets.sh' を実行してください（data/assets.json 参照）"
 
 sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then
@@ -118,8 +118,8 @@ sha256_of() {
   fi
 }
 
-WANT_DICT_SHA256="3155feed52073751f7a6767652ed395aab9e456f285c192cc0c287113259f4d0"
-WANT_MODEL_SHA256="8a808e3fa59f328238049b4305a53c51ec12f9df64ea307904622b618466ac0a"
+WANT_DICT_SHA256="63db32c52c79bf8781744933cfb388a2f906106d829c675c7a83f1a00b9891ff"
+WANT_MODEL_SHA256="735dbca22ef4f599c6c352a70c41e6aff7462b657847a83b7b40dec572ec201f"
 if [ "${ASSETS_VERIFY:-1}" != "0" ]; then
   got="$(sha256_of "$DICT")"
   [ "$got" = "$WANT_DICT_SHA256" ] || die "data/system-aquos.dict の SHA-256 が一致しません: $got (expected $WANT_DICT_SHA256)"

@@ -1538,7 +1538,7 @@ impl Converter {
                 // With one incoming POS, each node can read the row directly.
                 for id in lat.begin_head[pos].ids(&lat.extra_links) {
                     let node = &mut lat.nodes[id as usize];
-                    let best = cost.saturating_add(i32::from(row[node.lid as usize]));
+                    let best = cost.saturating_add(row.get(node.lid as usize));
                     node.best = if best == i32::MAX {
                         best
                     } else {
@@ -1562,7 +1562,7 @@ impl Converter {
             for &(rid, cost, prev_id) in predecessors.iter() {
                 if let Some(row) = self.dict.connection_row_le(rid) {
                     for &lid in successors.iter() {
-                        let c = cost.saturating_add(i32::from(row[lid as usize]));
+                        let c = cost.saturating_add(row.get(lid as usize));
                         let entry = &mut incoming[lid as usize];
                         if c < entry.1 || (c == entry.1 && prev_id > entry.2) {
                             entry.1 = c;
@@ -1728,7 +1728,7 @@ impl Converter {
                     while id != NONE {
                         let node = &mut lat.nodes[id as usize];
                         node.best = cost
-                            .saturating_add(i32::from(row[node.lid as usize]))
+                            .saturating_add(row.get(node.lid as usize))
                             .saturating_add(node.wcost);
                         id = lat.begin_next[id as usize];
                     }
@@ -1758,7 +1758,7 @@ impl Converter {
             for &(rid, cost) in preds {
                 if let Some(row) = self.dict.connection_row_le(rid) {
                     for &lid in successors.iter() {
-                        let c = cost.saturating_add(i32::from(row[lid as usize]));
+                        let c = cost.saturating_add(row.get(lid as usize));
                         let best = &mut incoming[lid as usize].1;
                         if c < *best {
                             *best = c;
