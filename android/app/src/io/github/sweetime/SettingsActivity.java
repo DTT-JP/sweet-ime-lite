@@ -1242,7 +1242,7 @@ public final class SettingsActivity extends Activity {
         }
         actionRow(-1, "モデルを端末から読み込み", "選択", () -> pickAssetFile(REQ_IMPORT_MODEL));
 
-        addNote("「未取得」の行を押すと Hugging Face（DTT-JP/sweet-ime-lite-assets）から取得して SHA-256 を確かめます。オフラインのときは理由を表示します。");
+        addNote("「未取得」の行を押すと Hugging Face（辞書: DTT-JP/sweet-ime-lite-assets、モデル: 専用モデルリポジトリ）から取得して SHA-256 を確かめます。オフラインのときは理由を表示します。");
 
         ArrayList<String[]> deletable = new ArrayList<>();
         for (AssetCatalog.Profile p : AssetCatalog.PROFILES) {

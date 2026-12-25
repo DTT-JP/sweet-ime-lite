@@ -51,8 +51,8 @@ AQUOSケータイ3（Snapdragon 210 / 1GB RAM / Android 8.1 Oreo・API 27 / `arm
   ＋ 12.39 MB の IQ4_XS 量子化モデル（`v3_xsmall-iq4wte-p192`、n_positions 192）。辞書＋モデルで 26.57 MB、
   AJIMEE-Bench **71.0%**（v2 比 −11.5% のサイズで +0.5 pt）。
 - **「辞書・モデル切替」** — ケータイ設定の [2] から、辞書（標準 d7000 / 軽量 d5500 / 超軽量 d4750）と
-  モデル（なし / 標準 xsmall p192 / 高精度 sweetzenz p384）を実行中に切り替えられます。
-  未取得のものは Hugging Face（`DTT-JP/sweet-ime-lite-assets`）から SHA-256 検証つきで取得、端末のファイルを読み込むことも可能。
+  モデル（なし / 標準 xsmall p192 / 最適化 xsmall p192 (w3_apf, 72.0%) / 混合精度 xsmall p192 (q8wte, 72.5%) / 高精度 sweetzenz p384）を実行中に切り替えられます。
+  未取得のものは Hugging Face から SHA-256 検証つきで取得（辞書は `DTT-JP/sweet-ime-lite-assets`、モデルは専用モデルリポジトリ `DTT-JP/zenzlite-v3-xsmall-iq4xs`・`DTT-JP/zenzlite-v3-xsmall-q8wte`・`DTT-JP/zenzlite-v3-sweetzenz-small-iq4xs`）、端末のファイルを読み込むことも可能。
 - **4×3 文字種メニュー**（11 モード）、**クイックメニュー**（左ソフト長押し）、
   **絵文字・記号ピッカー**（右ソフト）、**可変幅折り返しの候補グリッド**、**選択候補の仮表示**、画面回転対応。
 - **APK 約 31 MB**（旧構成 34.6 MB から削減、高精度モデル 49.4 MB は APK に同梱せず任意ダウンロード）。
@@ -150,7 +150,7 @@ AQUOSケータイ3 実機でのレイテンシ・RSS は未計測です。
 ├── docs/                     # 設計・実測レポート・セットアップ手順（上流の設計文書も保持）
 ├── scripts/
 │   ├── build-aquos.sh        # AQUOSケータイ3 向け APK ビルド（Gradle 不使用）
-│   └── fetch-assets.sh       # 辞書・モデルの取得（GitHub Release assets-v1 / Hugging Face）
+│   └── fetch-assets.sh       # 辞書・モデルの取得（Hugging Face: 辞書は assets リポ / モデルは専用モデルリポ）
 └── tools/                    # 自動検証ツール（JNI / API 27 / ソースガード / JVM テスト）
 ```
 
@@ -162,8 +162,8 @@ AQUOSケータイ3 実機でのレイテンシ・RSS は未計測です。
 - Android SDK: `platforms;android-36`、`platforms;android-27`、`build-tools;36.0.0`（`aapt2` / `d8` / `zipalign` / `apksigner`）
 - Android NDK r27c（`ndk;27.2.12479018`）
 - JDK 17 以上
-- 辞書とモデル（`bash scripts/fetch-assets.sh` で取得。既定は GitHub Release `assets-v1`、
-  `ASSETS_BASE_URL` を設定すれば Hugging Face 等から。詳細は [`ASSETS.md`](ASSETS.md)）
+- 辞書とモデル（`bash scripts/fetch-assets.sh` で取得。既定は Hugging Face で、辞書は `DTT-JP/sweet-ime-lite-assets`、
+  モデルは専用モデルリポジトリ `DTT-JP/zenzlite-v3-xsmall-iq4xs` から。`ASSETS_BASE_URL` / `MODEL_BASE_URL` で上書き可。詳細は [`data/README.md`](data/README.md)）
 
 ### 手順
 
@@ -207,7 +207,7 @@ python3 tools/verify_api27_guards.py build/aquos/work/classes "$ANDROID27" andro
 dev へ push               dev-release.yml  ───┤
 main への PR（dev のみ）    pr-main.yml      ───┼─▶ _android.yml（reusable）
 タグ v* を push / 手動     release.yml      ───┘     1. Android SDK / NDK / Rust
-                                                     2. scripts/fetch-assets.sh（assets-v1 / ASSETS_BASE_URL）
+                                                     2. scripts/fetch-assets.sh（HF: 辞書 assets リポ / モデル専用リポ）
                                                      3. cargo test（Rust）＋ JVM テスト＋ガード
                                                      4. scripts/build-aquos.sh（armv7 / API 27）
                                                      5. verify_jni / api27_verify / verify_api27_guards
@@ -265,9 +265,8 @@ main への PR（dev のみ）    pr-main.yml      ───┼─▶ _android.y
 | [`docs/VERSIONING.md`](docs/VERSIONING.md) | バージョン規約（`v<Lite>-sw<上流>`）、SWDICT02/SWDICT01 互換、上流 v2.4.0 の採用／見送り |
 | [`docs/AJIMEE_RESULTS.md`](docs/AJIMEE_RESULTS.md) | AJIMEE-Bench 実測結果（5 構成＋診断） |
 | [`docs/ZENZLITE_V2_REPORT.md`](docs/ZENZLITE_V2_REPORT.md) | ZenzLite v2 研究開発レポート（71 構成の探索） |
-| [`docs/SECRETS_SETUP.md`](docs/SECRETS_SETUP.md) | 初期セットアップ（人の手が必要な手順だけ。GitHub Release `assets-v1` / Hugging Face 両対応） |
-| [`ASSETS.md`](ASSETS.md) | 辞書・モデルの SHA-256 と取得方法（Release `assets-v1` / Hugging Face `ASSETS_BASE_URL`） |
-| [`data/README.md`](data/README.md)・[`data/assets.json`](data/assets.json) | `data/` のファイル一覧・ハッシュ・置き場のメタデータ |
+| [`docs/SECRETS_SETUP.md`](docs/SECRETS_SETUP.md) | 初期セットアップ（人の手が必要な手順だけ。Hugging Face 既定 / GitHub Release `assets-v1` 代替） |
+| [`data/README.md`](data/README.md)・[`data/assets.json`](data/assets.json) | 辞書・モデルのファイル一覧・SHA-256・取得先（Hugging Face: 辞書 assets リポ / モデル専用リポ） |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md)・[`SECURITY.md`](SECURITY.md)・[`PRIVACY.md`](PRIVACY.md) | 貢献・セキュリティ・プライバシー（`DTT-JP/sweet-ime-lite` 宛て） |
 | [`docs/ADVANCED.md`](docs/ADVANCED.md) ほか | 上流 Sweet IME のドキュメント（設定・エンジン比較など。未変更部分あり） |
 

@@ -66,13 +66,14 @@ base64 -i aquos3.keystore -o keystore.b64
 - `dev-release.yml` は Secrets があればリリース鍵、無ければデバッグ鍵で署名します。
 - `release.yml` は **Secrets 必須**（未登録なら分かりやすいエラーで停止します）。
 
-## 4. 辞書とモデルを置く（GitHub Release `assets-v1` または Hugging Face）
+## 4. 辞書とモデルを置く（Hugging Face 既定 / GitHub Release `assets-v1` 代替）
 
 `scripts/fetch-assets.sh` と CI はここから取得します（30 MB を git に入れないため）。
-**どちらか一方**に置けば OK です。既定は GitHub Release `assets-v1` で、Hugging Face を使う場合は
-リポジトリ変数 `ASSETS_BASE_URL` を 1 つ登録するだけで切り替わります（ローカルは環境変数）。
+既定は Hugging Face で、辞書は `DTT-JP/sweet-ime-lite-assets`、モデルは専用モデルリポジトリ
+`DTT-JP/zenzlite-v3-xsmall-iq4xs` から取得します（Collection: <https://huggingface.co/collections/dtt-jp/sweetime-lite-6b2e3657d9826b02a58eca7a>）。
+取得先はリポジトリ変数 `ASSETS_BASE_URL`（辞書）・`MODEL_BASE_URL`（モデル）で上書きできます（ローカルは環境変数）。
 
-### 4-A. GitHub Release `assets-v1`（既定）
+### 4-A. GitHub Release `assets-v1`（代替・任意）
 
 **Web UI**: Releases → **Draft a new release**
 
@@ -98,7 +99,7 @@ gh release create assets-v1 d7000_k1024r.dict xsmall-iq4-wte4-p384.swz \
   `bash scripts/fetch-assets.sh --from=DIR` を使ってください。
 - 詳しくは [`ASSETS.md`](../ASSETS.md)。
 
-### 4-B. Hugging Face に置く（任意・3 行）
+### 4-B. Hugging Face に置く（既定・辞書とモデルは別リポ）
 
 容量・帯域を GitHub Releases に置きたくない場合の選択肢です。どちらを使っても SHA-256 検証は同じです。
 
@@ -112,7 +113,7 @@ gh release create assets-v1 d7000_k1024r.dict xsmall-iq4-wte4-p384.swz \
 
 - 短縮形 `https://hf.co/DTT-JP/sweet-ime-lite-assets/resolve/main` でも動きます（`hf.co` は `huggingface.co` に転送）。
 - 公開リポジトリにしてください（非公開リポジトリ用の認証は未対応）。
-- 変数 `ASSETS_BASE_URL` を空にすれば GitHub Release に戻ります。
+- モデルの取得先は `MODEL_BASE_URL`（既定 `https://huggingface.co/DTT-JP/zenzlite-v3-xsmall-iq4xs/resolve/main`）で上書きできます。
 
 ## 5. アプリ内アップデートの参照先を確認（1 行）
 
