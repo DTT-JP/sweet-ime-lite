@@ -92,7 +92,8 @@ for old in ['openPage(HOME)', 'aiPage(', 'themePage(', 'conversionPage(', 'keybo
 # Center/決定 and soft keys unified in SettingsActivity
 for needle in ['dispatchKeyEvent', 'AquosKeys.isCenter', 'AquosKeys.isLeftSoft',
                'AquosKeys.isRightSoft', 'AquosKeys.isPassThrough', 'SoftkeyBar.attach',
-               'softkeyBar.setKeys', 'setFocusableInTouchMode(true)', 'requestRowFocus',
+               'softkeyBar.setButtonsNativeCenter', 'softkeyBar.setButtons',
+               'setFocusableInTouchMode(true)', 'requestRowFocus',
                'onConfigurationChanged']:
     assert needle in settings, f'SettingsActivity missing {needle}'
 for old in ['KEYCODE_F2', 'KEYCODE_F4', 'KEYCODE_F9']:
@@ -103,7 +104,8 @@ assert 'KEYCODE_SOFT_LEFT' not in settings and 'KEYCODE_SOFT_RIGHT' not in setti
 # SweetIme: measured table, center handler, SoftkeyBar, rotation, no old F4/F9 mappings
 for needle in ['handleCenterKey', 'AquosKeys.isLeftSoft',
                'AquosKeys.isRightSoft', 'AquosKeys.isCenter', 'Native.aquosPassThrough',
-               'SoftkeyBar.attach', 'softkeyBar.setKeys', 'onConfigurationChanged',
+               'SoftkeyBar.attach', 'softkeyBar.setButtonsNativeCenter',
+               'softkeyBar.setButtons', 'onConfigurationChanged',
                'aquosVisibleRows', 'aquosRowHeight', 'onEvaluateFullscreenMode']:
     assert needle in ime, f'SweetIme missing {needle}'
 for old in ['KEYCODE_F2', 'KEYCODE_F4', 'KEYCODE_F9']:
@@ -182,16 +184,88 @@ for bad in ['sendConfirmToEditor', 'performEditorAction', 'sendDownUpKeyEvents',
 assert hc.rstrip().endswith('return false;\n    }'), 'handleCenterKey must return false when idle'
 assert 'sendConfirmToEditor' not in ime, 'sendConfirmToEditor must be removed (idle confirm)'
 
-# SoftkeyBar coexistence: only the active text target / overlay writes the OS bar;
-# idle center label is empty (決定 only for overlay / 確定 only while composing)
+# SoftkeyBar coexistence + center rule (verified on SG805SH/NP805SH):
+# D-pad selection navigation → native round "@SK_AUTO_SELECT";
+# non-D-pad (typing / composing / idle text field) → text label; CSK never blank.
 sg = method_body(ime, 'private void updateAquosSoftGuide()')
 for needle in ['imeReleasing', 'isActiveTextTarget()', 'aquosOverlayOpen()']:
     assert needle in sg, f'updateAquosSoftGuide missing {needle}'
-assert sg.index('imeReleasing') < sg.index('setKeys'), 'SoftkeyBar guard must precede setKeys'
-assert sg.index('isActiveTextTarget()') < sg.index('setKeys'), 'SoftkeyBar guard must precede setKeys'
-assert 'center = "";' in sg, 'Idle soft key center label must be empty (Center passes through)'
-for lbl in ['"前タブ"', '"次タブ"', '"決定"', '"確定"']:
+assert sg.index('imeReleasing') < sg.index('setButtons'), 'SoftkeyBar guard must precede setButtons'
+assert sg.index('isActiveTextTarget()') < sg.index('setButtons'), 'SoftkeyBar guard must precede setButtons'
+assert 'center = ""' not in sg and 'center = null' not in sg, \
+    'Softkey center must never be blank ("" makes the whole bar transparent on SG805SH)'
+assert sg.count('nativeCenter = true;') >= 3, \
+    'emoji/menu/quick/clipboard/candidate grid must use the native round center'
+assert 'softkeyBar.setButtonsNativeCenter(left, right, leftEnabled, rightEnabled)' in sg
+assert 'softkeyBar.setButtons(left, center, right, leftEnabled, centerEnabled, rightEnabled)' in sg
+assert 'aquosGridNavigable()' in sg, 'candidate grid D-pad navigation branch missing'
+assert 'center = "確定"' in sg, 'composing/pending center text label missing'
+assert 'center = idleEnterLabel()' in sg, 'idle text field center must be a text label'
+for lbl in ['"前タブ"', '"次タブ"', '"決定"', '"確定"', '"文字種"', '"変換"', '"記号"', '"閉じる"']:
     assert lbl in sg, f'updateAquosSoftGuide missing label {lbl}'
+grid = method_body(ime, 'private boolean aquosGridNavigable()')
+for needle in ['aquosLayout != 2', 'aquosPending.isEmpty()', 'aquosSel >= 0', 'n > 1',
+               'aquosCellRow', 'aquosFlowRows']:
+    assert needle in grid, f'aquosGridNavigable missing {needle}'
+idle = method_body(ime, 'private String idleEnterLabel()')
+for needle in ['IME_ACTION_SEARCH', 'IME_ACTION_SEND', 'IME_ACTION_DONE', 'IME_ACTION_GO',
+               'IME_ACTION_NEXT', 'IME_ACTION_PREVIOUS', 'IME_FLAG_NO_ENTER_ACTION',
+               'TYPE_TEXT_FLAG_MULTI_LINE', '"検索"', '"送信"', '"完了"', '"改行"', '"決定"']:
+    assert needle in idle, f'idleEnterLabel missing {needle}'
+
+# SettingsActivity center rule: D-pad rows → native round; EditText / empty page → text.
+sk = method_body(settings, 'private void updateSoftKeys()')
+assert 'setButtonsNativeCenter' in sk and 'softkeyBar.setButtons(' in sk
+assert 'center = ""' not in sk and 'center = null' not in sk, \
+    'Settings center must never be blank'
+assert 'center = editEnterLabel(' in sk, 'EditText focus must show a text center label'
+assert 'centerEnabled = false' in sk, 'empty page must disable the text center'
+assert sk.count('nativeCenter = true;') >= 2, \
+    'Settings main menu and every sub-page list move rows with the D-pad → native center'
+edit_lbl = method_body(settings, 'private static String editEnterLabel(EditText e)')
+for needle in ['IME_ACTION_SEARCH', 'IME_ACTION_SEND', 'IME_ACTION_DONE',
+               'IME_FLAG_NO_ENTER_ACTION', 'TYPE_TEXT_FLAG_MULTI_LINE',
+               '"検索"', '"送信"', '"完了"', '"改行"', '"決定"']:
+    assert needle in edit_lbl, f'editEnterLabel missing {needle}'
+
+# AndroidManifest: optional NextFP uses-library inside <application> (aapt2 rejects <manifest>).
+app_start = manifest.index('<application')
+app_end = manifest.index('</application>')
+assert re.search(r'<uses-library\s+[^>]*android:name="com\.nextfp\.android\.util"[^>]*'
+                 r'android:required="false"[^>]*/>', manifest[app_start:app_end], re.S), \
+    'AndroidManifest must declare <uses-library android:name="com.nextfp.android.util" android:required="false" /> inside <application>'
+assert 'uses-library' not in manifest[:app_start], \
+    'uses-library must be inside <application>, not directly under <manifest>'
+
+# SoftkeyBar exact verified API / constants (SG805SH/NP805SH, Android 8.1).
+for needle in ['NEXTFP_GUIDE = "com.nextfp.android.util.NfpSoftkeyGuide"',
+               'NEXTFP_CONSTANTS = "com.nextfp.android.app.NfpConstants"',
+               'FEATURE_3BUTTON = "com.nextfp.android.util.nfpsoftkeyguide.3button"',
+               'static final int INDEX_CSK = 0', 'static final int INDEX_SK1 = 1',
+               'static final int INDEX_SK2 = 2', 'static final int INDEX_SK3 = 3',
+               'static final int INDEX_SK4 = 4', 'static final int FLAG_KEEP_STATE = 1',
+               'static final String AUTO_SELECT = "@SK_AUTO_SELECT"',
+               'hasSystemFeature(FEATURE_3BUTTON)', 'setButtonsNativeCenter',
+               'setButtons(', 'translucent', 'invokeQuiet(show)', 'invokeQuiet(invalidate)',
+               'MODE_NATIVE = "native-csk"', 'MODE_TEXT = "text-csk"',
+               '3button=', 'mode=']:
+    assert needle in softbar, f'SoftkeyBar missing verified constant/API: {needle}'
+softbar_code = re.sub(r'/\*.*?\*/', '', softbar, flags=re.S)
+softbar_code = re.sub(r'//[^\n]*', '', softbar_code)
+assert 'com.nextfp.android.util.NfpConstants' not in softbar_code, \
+    'NfpConstants lives in com.nextfp.android.app, never .util'
+assert '"com.nextfp.android.app.NfpConstants"' in softbar_code, \
+    'NfpConstants package must be com.nextfp.android.app'
+assert 'unsetOperation' not in softbar_code, 'unsetOperation must never be used to restore CSK'
+apply_body = method_body(softbar, 'private boolean apply(CharSequence left')
+assert apply_body.index('translucent') < apply_body.index('applySlot(1')
+assert apply_body.index('applySlot(1') < apply_body.index('invokeQuiet(show)')
+assert apply_body.index('invokeQuiet(show)') < apply_body.index('invokeQuiet(invalidate)')
+slot_body = method_body(softbar, 'private boolean applySlot(int which')
+assert 'if (which == 1)' in slot_body and 'label = AUTO_SELECT' in slot_body, \
+    'CSK must never be blank: blank center falls back to @SK_AUTO_SELECT'
+assert 'label = " "' in slot_body, 'unused side slot must keep a non-empty token'
+assert 'setEnabled.invoke(guide, idx, on)' in slot_body, 'disabled slots must use setEnabled(idx, false)'
 
 # Emoji picker: D-pad cursor, Center insert, Left/Right soft short = prev/next tab,
 # long press = close, BACK = close immediately.

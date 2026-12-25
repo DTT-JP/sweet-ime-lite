@@ -802,11 +802,23 @@ impl ConverterApi for RemoteConverter {
         best: Option<&Conversion>,
         min_tail_chars: usize,
     ) -> Vec<String> {
+        self.predict_with_conversion_in_context(text, n, best, min_tail_chars, "")
+    }
+
+    fn predict_with_conversion_in_context(
+        &self,
+        text: &str,
+        n: usize,
+        best: Option<&Conversion>,
+        min_tail_chars: usize,
+        left_context: &str,
+    ) -> Vec<String> {
         match self.request(&Request::PredictWithConversion {
             text: text.to_string(),
             n,
             best: best.cloned(),
             min_tail_chars,
+            left_context: left_context.to_string(),
         }) {
             Some(Response::Strings(items)) => items,
             _ => Vec::new(),

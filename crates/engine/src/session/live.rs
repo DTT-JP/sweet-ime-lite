@@ -563,11 +563,12 @@ impl Session {
             {
                 items
             } else {
-                conv.predict_with_conversion(
+                conv.predict_with_conversion_in_context(
                     reading,
                     limit,
                     live_best.as_ref(),
                     min_suggest_chars,
+                    &self.left_context,
                 )
             };
             for suggestion in predicted {
@@ -969,5 +970,60 @@ mod tests {
             stable_live(None, "きかい", &conv(&[("きかい", "機会")])),
             "機会"
         );
+    }
+
+    /// The dictionary in data/ (full `system.dict` if present, otherwise the
+    /// v3 `system-aquos.dict` that CI fetches). Tests skip without one.
+    fn context_test_dictionary() -> Option<crate::Dictionary> {
+        ["system.dict", "system-aquos.dict"].into_iter().find_map(|name| {
+            let path = format!("{}/../../data/{name}", env!("CARGO_MANIFEST_DIR"));
+            crate::Dictionary::open(path).ok()
+        })
+    }
+
+    /// Committed text before the composition changes the prediction list:
+    /// both through the context-aware conversion and the て-form BOS state.
+    #[test]
+    fn left_context_changes_predictions_in_the_session_path() {
+        let Some(dict) = context_test_dictionary() else { return; };
+        let conv = crate::Converter::new(dict);
+        conv.configure(false, false);
+        // A homophone rule (天気がいいから + せんたく): with the context the
+        // conversion is 洗濯者 and its tail completes; without it there is no
+        // candidate for せんたくもの.
+        let with_ctx = conv.predict_with_conversion_in_context(
+            "せんたくもの",
+            12,
+            None,
+            2,
+            "てんきがいいから",
+        );
+        let without = conv.predict_sentence("せんたくもの", 12);
+        assert!(!with_ctx.is_empty(), "{with_ctx:?}");
+        assert_ne!(with_ctx, without);
+        assert!(with_ctx[0].starts_with("洗濯"), "{with_ctx:?}");
+        assert!(without.is_empty(), "{without:?}");
+        // A て-form context sets the BOS connection state for completions.
+        let te = conv.predict_with_conversion_in_context("くる", 12, None, 2, "たべて");
+        let neutral = conv.predict_with_conversion("くる", 12, None, 2);
+        assert_ne!(te, neutral);
+        assert_eq!(
+            conv.predict_with_conversion_in_context("くる", 12, None, 2, ""),
+            neutral
+        );
+        // The session passes set_left_context into the suggestion list.
+        let mut session = crate::Session::new();
+        session.options.live_conversion = false;
+        session.options.suggestions = true;
+        session.set_left_context("てんきがいいから");
+        for ch in "せんたくもの".chars() {
+            assert!(session.handle(&conv, crate::Key::Char(ch)));
+        }
+        let items = session
+            .candidates()
+            .map(|list| list.items)
+            .unwrap_or_default();
+        assert!(!items.is_empty(), "{items:?}");
+        assert!(items[0].starts_with("洗濯"), "{items:?}");
     }
 }

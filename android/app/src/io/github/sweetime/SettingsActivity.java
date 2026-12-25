@@ -19,6 +19,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
@@ -1058,38 +1059,86 @@ public final class SettingsActivity extends Activity {
     // ---- OS softkey bar wiring ----
 
     private String centerLabel(Row r) {
-        if (r == null) return "";
+        if (r == null) return "決定";
         if (r.confirmArmed) return "決定";
         if (r.adjust != null) return "切替";
         if (r.field != null) return "入力";
         return "選択";
     }
 
+    /** Center label while typing in a Settings EditText: what Enter does in the field. */
+    private static String editEnterLabel(EditText e) {
+        int opts = e.getImeOptions();
+        int action = opts & EditorInfo.IME_MASK_ACTION;
+        boolean noEnterAction = (opts & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0;
+        switch (action) {
+            case EditorInfo.IME_ACTION_SEARCH: return "検索";
+            case EditorInfo.IME_ACTION_SEND: return "送信";
+            case EditorInfo.IME_ACTION_DONE: return "完了";
+            case EditorInfo.IME_ACTION_GO: return "移動";
+            case EditorInfo.IME_ACTION_NEXT: return "次へ";
+            case EditorInfo.IME_ACTION_PREVIOUS: return "前へ";
+            default: break;
+        }
+        boolean multiLine = (e.getInputType() & EditorInfo.TYPE_TEXT_FLAG_MULTI_LINE) != 0;
+        if (noEnterAction || multiLine) return "改行";
+        return "決定";
+    }
+
+    /**
+     * OS softkey bar. Center rule (user-verified on SG805SH):
+     * D-pad selection navigation → native round 決定 ("@SK_AUTO_SELECT");
+     * everything else (text editing, no selectable row) → a text label.
+     * The center label is never left blank: "" makes the whole bar transparent.
+     */
     private void updateSoftKeys() {
         boolean nativeBar = softkeyBar != null && softkeyBar.isNativeSupported();
         if (softBar != null) softBar.setVisibility(nativeBar ? View.GONE : View.VISIBLE);
         if (softRule != null) softRule.setVisibility(nativeBar ? View.GONE : View.VISIBLE);
 
-        boolean inEdit = getCurrentFocus() instanceof EditText;
+        View focused = getCurrentFocus();
+        boolean inEdit = focused instanceof EditText;
         Row r = inEdit ? null : currentRow();
         String left;
         String center;
         String right = "閉じる";
+        boolean leftEnabled = true;
+        boolean centerEnabled = true;
+        boolean rightEnabled = true;
+        boolean nativeCenter = false;
         if (inEdit) {
+            // Editing text: the D-pad moves the caret inside the field, not a
+            // row highlight, so Center stays a clear text label (改行 / 決定).
             left = "戻る";
-            center = "";
+            center = editEnterLabel((EditText) focused);
+        } else if (rows.isEmpty() || r == null) {
+            // No selectable row (e.g. the license text): nothing for the D-pad to move.
+            left = "戻る";
+            center = "決定";
+            centerEnabled = false;
         } else if (page.equals(MAIN)) {
-            left = "";
+            // 12-key menu: D-pad ↑/↓ moves the row highlight → native round 決定.
+            left = "戻る";
+            leftEnabled = false; // top screen: left soft is disabled
             center = centerLabel(r);
+            nativeCenter = true;
         } else {
+            // Sub-page list: D-pad ↑/↓ moves the row highlight → native round 決定.
             left = "戻る";
             center = centerLabel(r);
+            nativeCenter = true;
         }
-        if (softkeyBar != null) softkeyBar.setKeys(left, center, right);
+        if (softkeyBar != null) {
+            if (nativeCenter) {
+                softkeyBar.setButtonsNativeCenter(left, right, leftEnabled, rightEnabled);
+            } else {
+                softkeyBar.setButtons(left, center, right, leftEnabled, centerEnabled, rightEnabled);
+            }
+        }
         if (softLeftView != null) {
-            softLeftView.setText(left == null || left.isEmpty() ? "" : "左:" + left);
-            softCenterView.setText(center == null || center.isEmpty() ? "" : "中:" + center);
-            softRightView.setText(right.isEmpty() ? "" : "右:" + right);
+            softLeftView.setText("左:" + left + (leftEnabled ? "" : "(無効)"));
+            softCenterView.setText("中:" + center);
+            softRightView.setText("右:" + right);
         }
     }
 

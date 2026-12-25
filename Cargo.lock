@@ -4117,6 +4117,7 @@ dependencies = [
 name = "sweet-zenz"
 version = "3.0.2"
 dependencies = [
+ "cc",
  "memmap2",
  "rayon",
  "serde_json",
