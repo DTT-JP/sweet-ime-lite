@@ -1217,20 +1217,17 @@ impl Converter {
         }
         // The plain completions fill the list. Keep up to half of it for
         // predictions derived from the (context) conversion, which used to be
-        // dropped without ever being consulted.
+        // dropped without ever being consulted. Only predictions that are not
+        // already among the plain completions free up a slot: counting a
+        // duplicate here would truncate a valid completion and then skip the
+        // duplicate, leaving the list underfilled.
         let mut from_conversion = Vec::new();
         self.append_conversion_predictions(&mut from_conversion, text, n, best, min_tail_chars);
+        from_conversion.retain(|prediction| !out.contains(prediction));
         if !from_conversion.is_empty() {
             let reserve = from_conversion.len().min(n.div_ceil(2));
             out.truncate(n - reserve);
-            for prediction in from_conversion {
-                if out.len() >= n {
-                    break;
-                }
-                if !out.contains(&prediction) {
-                    out.push(prediction);
-                }
-            }
+            out.extend(from_conversion.into_iter().take(reserve));
         }
         out
     }
@@ -1463,6 +1460,85 @@ mod predict_context_tests {
             ],
             "{wide:?}"
         );
+    }
+
+    /// A tiny dictionary whose whole-reading completions include words that
+    /// the conversion's tail also produces (今日は鹿, and with `city_completion`
+    /// also 今日は城), so the conversion-derived predictions overlap the plain
+    /// completions.
+    fn overlapping_converter(label: &str, city_completion: bool) -> Converter {
+        let features = vec![
+            "名詞,一般,*,*,*,*,*".to_string(),
+            "助詞,係助詞,*,*,*,*,は".to_string(),
+        ];
+        let entry = |reading: &str, lid: u16, cost: i16, surface: &str| SourceEntry {
+            reading: reading.into(),
+            lid,
+            rid: lid,
+            cost,
+            surface: surface.into(),
+        };
+        let mut entries = vec![
+            entry("きょう", 0, 1000, "今日"),
+            entry("は", 1, 0, "は"),
+            entry("し", 0, 1200, "仕"),
+            entry("きょうはしか", 0, 2500, "今日は鹿"),
+            entry("きょうはしご", 0, 3000, "今日は仕事"),
+            entry("きょうはしんぶん", 0, 3010, "今日は新聞"),
+            entry("きょうはしあい", 0, 3020, "今日は試合"),
+            entry("しか", 0, 1000, "鹿"),
+            entry("しろ", 0, 1100, "城"),
+        ];
+        if city_completion {
+            entries.push(entry("きょうはしろ", 0, 3050, "今日は城"));
+        }
+        let mut bytes = Vec::new();
+        build(&mut bytes, entries, &features, &[0i16; 4]).unwrap();
+        let dir = std::env::temp_dir().join(format!(
+            "sweet-ime-predict-overlap-{}-{label}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tiny.dict");
+        std::fs::write(&path, bytes).unwrap();
+        let dict = Dictionary::open(&path).unwrap();
+        let conv = Converter::new(dict);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+        conv
+    }
+
+    #[test]
+    fn conversion_predictions_already_in_completions_keep_the_list_full() {
+        // 今日は鹿 is both a plain completion and the conversion's tail
+        // completion (今日は | し + 鹿); 今日は城 is only a conversion one.
+        let conv = overlapping_converter("overlap", false);
+        conv.configure(false, false);
+        let plain = conv.predict_after("きょうはし", 4, None);
+        assert_eq!(
+            plain,
+            ["今日は鹿", "今日は仕事", "今日は試合", "今日は新聞"],
+            "{plain:?}"
+        );
+        // Reserving a slot for the duplicate 今日は鹿 would drop a valid
+        // completion and then skip the duplicate, returning only three items.
+        // Only the fresh 今日は城 takes a slot (the last plain completion).
+        let got = conv.predict_with_conversion_in_context("きょうはし", 4, None, 1, "これは");
+        assert_eq!(
+            got,
+            ["今日は鹿", "今日は仕事", "今日は試合", "今日は城"],
+            "{got:?}"
+        );
+        // With all conversion predictions already plain completions (今日は鹿
+        // and 今日は城), nothing is reserved and the plain list stays whole.
+        let conv = overlapping_converter("all-dup", true);
+        conv.configure(false, false);
+        for n in 3..=5 {
+            let plain = conv.predict_after("きょうはし", n, None);
+            let got = conv.predict_with_conversion_in_context("きょうはし", n, None, 1, "これは");
+            assert_eq!(got, plain, "n={n}");
+            assert_eq!(got.len(), n, "n={n}: {got:?}");
+        }
     }
 
     #[test]
