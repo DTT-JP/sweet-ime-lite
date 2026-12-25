@@ -12,6 +12,26 @@ use super::{has_avx2_fma, has_avxvnni};
 use crate::model::f16_to_f32;
 use std::ops::Range;
 
+#[inline]
+fn dot_i8_32_scalar(x: &[i8], w: &[u8]) -> i32 {
+    let mut acc = 0i32;
+    for t in 0..32 {
+        acc += i32::from(x[t]) * i32::from(w[t] as i8);
+    }
+    acc
+}
+
+#[inline]
+fn dot_iq4_sub_scalar(x: &[i8], q: &[u8]) -> i32 {
+    let mut acc = 0i32;
+    for t in 0..16 {
+        let q = q[t];
+        acc += i32::from(x[t]) * i32::from(KVALUES_IQ4NL[usize::from(q & 0x0f)]);
+        acc += i32::from(x[t + 16]) * i32::from(KVALUES_IQ4NL[usize::from(q >> 4)]);
+    }
+    acc
+}
+
 /// Number of weights per GGML `IQ4_XS` super-block.
 pub const IQ4_XS_BLOCK_ELEMS: usize = 256;
 /// Encoded byte size of one GGML `IQ4_XS` super-block (`f16 d`, `u16 scales_h`,
@@ -974,6 +994,8 @@ unsafe fn matmul_iq4xs_generic(p: &Product<Iq4XsMatrix>, y: *mut f32, cols: Rang
     let raw = w.bytes();
     let row_bytes = w.row_bytes;
     let n = w.n;
+    #[cfg(target_arch = "arm")]
+    let use_neon = super::armv7::available();
     for j in c0..c1 {
         let col_raw = &raw[j * row_bytes..(j + 1) * row_bytes];
         let bval = if bp.is_null() {
@@ -1001,14 +1023,20 @@ unsafe fn matmul_iq4xs_generic(p: &Product<Iq4XsMatrix>, y: *mut f32, cols: Rang
                     let dl = d * (ls - 32) as f32 * xs[g];
                     let x_sub = &xq[g * 32..g * 32 + 32];
                     let q_sub = &qs[ib * 16..ib * 16 + 16];
-                    let mut acc = 0i32;
-                    for t in 0..16 {
-                        let q = q_sub[t];
-                        acc +=
-                            i32::from(x_sub[t]) * i32::from(KVALUES_IQ4NL[usize::from(q & 0x0f)]);
-                        acc += i32::from(x_sub[t + 16])
-                            * i32::from(KVALUES_IQ4NL[usize::from(q >> 4)]);
-                    }
+                    #[cfg(target_arch = "arm")]
+                    let acc = if use_neon {
+                        unsafe {
+                            super::armv7::sweet_zenz_dot_iq4_sub(
+                                x_sub.as_ptr(),
+                                q_sub.as_ptr(),
+                                KVALUES_IQ4NL.as_ptr(),
+                            )
+                        }
+                    } else {
+                        dot_iq4_sub_scalar(x_sub, q_sub)
+                    };
+                    #[cfg(not(target_arch = "arm"))]
+                    let acc = dot_iq4_sub_scalar(x_sub, q_sub);
                     sum += (acc as f32) * dl;
                 }
             }
@@ -1025,6 +1053,8 @@ unsafe fn matmul_q8_0_generic(p: &Product<Q8_0Matrix>, y: *mut f32, cols: Range<
     let raw = w.bytes();
     let row_bytes = w.row_bytes;
     let n = w.n;
+    #[cfg(target_arch = "arm")]
+    let use_neon = super::armv7::available();
     for j in c0..c1 {
         let col_raw = &raw[j * row_bytes..(j + 1) * row_bytes];
         let bval = if bp.is_null() {
@@ -1039,10 +1069,19 @@ unsafe fn matmul_q8_0_generic(p: &Product<Q8_0Matrix>, y: *mut f32, cols: Range<
                 let d = f16_to_f32(u16::from_le_bytes([block[0], block[1]]));
                 let x_sub = &xq[g * 32..g * 32 + 32];
                 let w_sub = &block[2..34];
-                let mut acc = 0i32;
-                for t in 0..32 {
-                    acc += i32::from(x_sub[t]) * i32::from(w_sub[t] as i8);
-                }
+                #[cfg(target_arch = "arm")]
+                let acc = if use_neon {
+                    unsafe {
+                        super::armv7::sweet_zenz_dot_i8_32(
+                            x_sub.as_ptr(),
+                            w_sub.as_ptr() as *const i8,
+                        )
+                    }
+                } else {
+                    dot_i8_32_scalar(x_sub, w_sub)
+                };
+                #[cfg(not(target_arch = "arm"))]
+                let acc = dot_i8_32_scalar(x_sub, w_sub);
                 sum += (acc as f32) * (d * xs[g]);
             }
             unsafe { write_out(y, i * n + j, sum, bval, accumulate) };

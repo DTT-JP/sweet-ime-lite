@@ -164,7 +164,7 @@ fn attention_row_gqa_f32(
         }
         let mut sum = 0f32;
         for s in &mut row_scores[..n_ctx] {
-            *s = (*s - mx).exp();
+            *s = fast_exp_f32(*s - mx);
             sum += *s;
         }
         let inv = sum.recip();
@@ -231,7 +231,7 @@ fn attention_row_f32(
         }
         let mut sum = 0.0;
         for s in &mut row_scores[..n_ctx] {
-            *s = (*s - mx).exp();
+            *s = fast_exp_f32(*s - mx);
             sum += *s;
         }
         let out = &mut att_row[off..][..hd];

@@ -102,6 +102,11 @@ final class SoftkeyBar {
     private final boolean nextfp;
     private final String baseDiagnostic;
     private final boolean supported;
+    // Last (label, enabled) accepted by the ROM per slot [left, center, right].
+    // A null label means the slot has not been applied yet. Unchanged slots skip
+    // the setText/setEnabled reflection IPC calls in applySlot().
+    private final String[] shownLabel = new String[3];
+    private final boolean[] shownEnabled = new boolean[3];
     private String mode = "unset";
     private String lastError = "";
 
@@ -416,9 +421,13 @@ final class SoftkeyBar {
             label = " ";
             on = false;
         }
+        String s = label.toString();
         try {
             if (setText.getParameterTypes()[1] == int.class) {
                 return false; // resource-id overload only: cannot pass raw text
+            }
+            if (s.equals(shownLabel[which]) && shownEnabled[which] == on) {
+                return true; // same label and enabled state already shown by the ROM
             }
             setText.invoke(guide, idx, label);
             if (setEnabled != null) {
@@ -428,6 +437,8 @@ final class SoftkeyBar {
                     // Some ROMs throw for unsupported slots; the label alone still works.
                 }
             }
+            shownLabel[which] = s;
+            shownEnabled[which] = on;
             return true;
         } catch (Throwable t) {
             lastError = String.valueOf(t.getClass().getSimpleName());
