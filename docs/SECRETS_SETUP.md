@@ -7,7 +7,7 @@
 
 - GitHub アカウント（`DTT-JP` オーガニゼーション、または個人アカウント）
 - 署名キーストア `aquos3.keystore`（PKCS12 / alias `sweetaquos3` / 証明書 SHA-256 `d241696d…0d5b`）
-- 辞書とモデル: `d7000_k1024r.dict`（17,242,768 B）と `xsmall-iq4-wte4-p384.swz`（12,787,392 B）
+- 辞書とモデルは Hugging Face の公開リポジトリ `DTT-JP/sweet-ime-lite-assets` から取得します。
 - この ZIP を展開したフォルダ（`sweet-ime-lite/`）
 
 ---
@@ -31,7 +31,7 @@ git push -u origin main
 
 - `main` への push ではワークフローは何も動きません（`pr-*` は PR 時、`dev-release` は `dev` push 時、
   `release` はタグ `v*` push 時）。
-- このあと手順 3（Secrets）と手順 4（`assets-v1`）を済ませてから、手順 6 で `dev` を作って push します。
+- このあと手順 3（Secrets）を済ませてから、手順 6 で `dev` を作って push します。
 - いつもの流れ: 作業ブランチ → PR to `dev`（`pr-dev.yml`）→ `dev` にマージ（`dev-release.yml`）→
   PR `dev` → `main`（`pr-main.yml`）→ リリースはタグ `v*` を push（`release.yml`）。
 
@@ -66,53 +66,24 @@ base64 -i aquos3.keystore -o keystore.b64
 - `dev-release.yml` は Secrets があればリリース鍵、無ければデバッグ鍵で署名します。
 - `release.yml` は **Secrets 必須**（未登録なら分かりやすいエラーで停止します）。
 
-## 4. 辞書とモデルを置く（GitHub Release `assets-v1` または Hugging Face）
+## 4. 辞書とモデルを取得する
 
-`scripts/fetch-assets.sh` と CI はここから取得します（30 MB を git に入れないため）。
-**どちらか一方**に置けば OK です。既定は GitHub Release `assets-v1` で、Hugging Face を使う場合は
-リポジトリ変数 `ASSETS_BASE_URL` を 1 つ登録するだけで切り替わります（ローカルは環境変数）。
+ビルド時の辞書・モデルは Hugging Face の公開リポジトリ `DTT-JP/sweet-ime-lite-assets` にあります。
+`scripts/fetch-assets.sh` はこの URL を既定値として使うため、通常は追加設定なしで取得できます。
+取得するファイル名・サイズ・SHA-256 は [`../data/assets.json`](../data/assets.json) に記載されています。
 
-### 4-A. GitHub Release `assets-v1`（既定）
-
-**Web UI**: Releases → **Draft a new release**
-
-1. **Choose a tag**: `assets-v1`（新規作成）
-2. **Title**: `assets-v1: dictionary & ZenzLite v2 model`
-3. **Set as a pre-release** にチェック
-4. 次のファイル名で添付:
-   - `d7000_k1024r.dict`（17,242,768 B / SHA-256 `3155feed…f4d0`）
-   - `xsmall-iq4-wte4-p384.swz`（12,787,392 B / SHA-256 `8a808e3f…ac0a`）
-5. **Publish release**（Draft のままだとダウンロードできません）
-
-**CLI**:
+別の公開ホストを使う場合のみ、`ASSETS_BASE_URL` を設定します。
+GitHub Actions ではリポジトリ変数、ローカルでは環境変数として指定します。
 
 ```sh
-gh release create assets-v1 d7000_k1024r.dict xsmall-iq4-wte4-p384.swz \
-  --repo DTT-JP/sweet-ime-lite \
-  --title "assets-v1: dictionary & ZenzLite v2 model" \
-  --notes "CI and local builds fetch these files via scripts/fetch-assets.sh" \
-  --prerelease
+ASSETS_BASE_URL=https://huggingface.co/DTT-JP/sweet-ime-lite-assets/resolve/main \
+  bash scripts/fetch-assets.sh
 ```
 
-- 手元のファイル名が `system-aquos.dict` / `zenzlite.swz` の場合は、アップロード時にリネームするか
-  `bash scripts/fetch-assets.sh --from=DIR` を使ってください。
-- 詳しくは [`ASSETS.md`](../ASSETS.md)。
-
-### 4-B. Hugging Face に置く（任意・3 行）
-
-容量・帯域を GitHub Releases に置きたくない場合の選択肢です。どちらを使っても SHA-256 検証は同じです。
-
-```sh
-# 1) Hugging Face に公開リポジトリ DTT-JP/sweet-ime-lite-assets を作り、
-#    d7000_k1024r.dict と xsmall-iq4-wte4-p384.swz を Release と同じ名前のままでアップロード
-# 2) リポジトリ → Settings → Secrets and variables → Actions → Variables → New repository variable
-#    ASSETS_BASE_URL = https://huggingface.co/DTT-JP/sweet-ime-lite-assets/resolve/main
-# 3) ローカルでは: ASSETS_BASE_URL=https://huggingface.co/DTT-JP/sweet-ime-lite-assets/resolve/main bash scripts/fetch-assets.sh
-```
-
-- 短縮形 `https://hf.co/DTT-JP/sweet-ime-lite-assets/resolve/main` でも動きます（`hf.co` は `huggingface.co` に転送）。
-- 公開リポジトリにしてください（非公開リポジトリ用の認証は未対応）。
-- 変数 `ASSETS_BASE_URL` を空にすれば GitHub Release に戻ります。
+- `ASSETS_BASE_URL` は公開ファイルを置いたディレクトリのベース URL を指定してください。
+- 独自の GitHub Release を使う場合は `ASSETS_BASE_URL` に Release のダウンロード URL
+  （例: `https://github.com/DTT-JP/sweet-ime-lite/releases/download/assets-v3`）を設定し、
+  `data/assets.json` に記載された名前でアセットを添付します。
 
 ## 5. アプリ内アップデートの参照先を確認（1 行）
 
@@ -159,8 +130,7 @@ git push origin v2.4.0-aquos3  # → release.yml（GitHub Release）
 | 症状 | 対応 |
 |---|---|
 | `リリース用キーストア (KEYSTORE_BASE64) が未設定です` | 手順 3 の Secrets を登録 |
-| `Downloading https://github.com/.../assets-v1/... failed` | 手順 4。Release は **Published** にする（Draft は不可）、タグは `assets-v1`、ファイル名を確認 |
-| `ASSETS_BASE_URL` を設定したがダウンロードに失敗する | Hugging Face リポジトリが公開か、ファイル名が Release のアセット名（`d7000_k1024r.dict` / `xsmall-iq4-wte4-p384.swz`）と一致するかを確認。不要なら変数を空にすれば GitHub Release に戻る |
-| `data/system-aquos.dict の SHA-256 が一致しません` | 添付ファイルの取り違え。`ASSETS.md` の表と照合 |
+| アセットのダウンロードに失敗する | URL とファイル名を確認し、ホストが公開か確認。既定ホストは `DTT-JP/sweet-ime-lite-assets` |
+| `data/system-aquos.dict の SHA-256 が一致しません` | 取得したファイルが正しいか、[`../data/assets.json`](../data/assets.json) と照合 |
 | `main へマージできるのは、このリポジトリの dev ブランチからの PR だけです` | `dev` から PR を出す |
 | `aquos_keys_test.sh` が `android.jar が見つかりません` | `ANDROID_HOME` を設定（CI では SDK セットアップ済み） |

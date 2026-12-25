@@ -3,19 +3,20 @@
 ビルド時に使う辞書・モデルの置き場です。バイナリは git にコミットしません（`.gitignore` の `/data/*.dict`・`/data/*.swz`）。
 ファイル名・サイズ・SHA-256 のメタデータは [`assets.json`](assets.json) にまとめています。
 
-`bash scripts/fetch-assets.sh` を実行すると、次のどちらかから取得して SHA-256 とサイズを検証したうえで `data/` に配置します
-（詳細は [`../ASSETS.md`](../ASSETS.md)）:
+`bash scripts/fetch-assets.sh` を実行すると、次のホストから取得して SHA-256 とサイズを検証したうえで `data/` に配置します:
 
-1. **既定**: このリポジトリ（`DTT-JP/sweet-ime-lite`）の GitHub Release **`assets-v1`**
-2. **Hugging Face に切り替え**: 環境変数 `ASSETS_BASE_URL` を 1 つ設定するだけ
+1. **既定**: Hugging Face `DTT-JP/sweet-ime-lite-assets`。特別な設定は不要です。
+2. **別のホストを使う場合**: 環境変数 `ASSETS_BASE_URL` にベース URL を指定します。
 
    ```sh
    ASSETS_BASE_URL=https://huggingface.co/DTT-JP/sweet-ime-lite-assets/resolve/main \
      bash scripts/fetch-assets.sh
    ```
 
-   `https://hf.co/DTT-JP/sweet-ime-lite-assets/resolve/main` の短縮形も使えます（`hf.co` は `huggingface.co` に転送）。
-   CI ではリポジトリ変数 `ASSETS_BASE_URL` を設定すると `.github/workflows/_android.yml` がそのまま使います。
+   GitHub Release を使う場合は `ASSETS_BASE_URL` に、その Release のダウンロード URL
+   （例: `https://github.com/DTT-JP/sweet-ime-lite/releases/download/assets-v3`）を指定し、
+   `assets.json` 記載のファイルを添付します。CI はリポジトリ変数 `ASSETS_BASE_URL` が空または未設定なら、
+   既定の Hugging Face を使います。
 
 | ファイル | サイズ | SHA-256 |
 |---|---:|---|

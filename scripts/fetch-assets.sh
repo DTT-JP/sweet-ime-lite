@@ -2,10 +2,9 @@
 # Fetches the v3 dictionary and ZenzLite model needed by scripts/build-aquos.sh
 # into data/ and verifies their SHA-256 (see data/assets.json for all profiles).
 #
-# The binaries are not committed to git. By default they live as assets on a
-# GitHub Release of this repository (DTT-JP/sweet-ime-lite, tag `assets-v1`),
-# or on Hugging Face DTT-JP/sweet-ime-lite-assets (optional switchable files
-# for the in-app 「辞書・モデル切替」 screen):
+# The binaries are not committed to git. By default they are fetched from
+# Hugging Face DTT-JP/sweet-ime-lite-assets; ASSETS_BASE_URL can select another
+# compatible host. Optional profiles for the in-app 「辞書・モデル切替」 screen:
 #   sw02_d7000_k1024r.dict     -> data/system-aquos.dict   (14,175,519 B)  SWDICT02
 #   v3_xsmall-iq4wte-p192.swz  -> data/zenzlite.swz        (12,394,176 B)  xsmall p192
 # Optional profiles downloaded from the settings screen (not fetched here):
@@ -13,33 +12,27 @@
 #   v3_sweetzenz-iq4wte-p384.swz (49.4 MB)
 #
 # Usage:
-#   bash scripts/fetch-assets.sh                  # download from GitHub Releases
+#   bash scripts/fetch-assets.sh                  # download from Hugging Face
 #   bash scripts/fetch-assets.sh --from=DIR       # copy from a local folder instead
 #   bash scripts/fetch-assets.sh --with-full-dict # also data/system.dict (86 MB, optional, for tests)
 #   bash scripts/fetch-assets.sh --force          # re-fetch even when a valid file already exists
 #
-# Hosting switch (one environment variable):
+# Hosting switch (one environment variable; optional because Hugging Face is the default):
 #   ASSETS_BASE_URL=https://huggingface.co/DTT-JP/sweet-ime-lite-assets/resolve/main \
 #     bash scripts/fetch-assets.sh
-#   When ASSETS_BASE_URL is set, each file is fetched from "$ASSETS_BASE_URL/<asset>"
-#   instead of the GitHub Release. https://hf.co/DTT-JP/sweet-ime-lite-assets/resolve/main
-#   works too (hf.co redirects to huggingface.co; curl -L follows it).
+#   A GitHub Release can also be used by setting ASSETS_BASE_URL to its download URL,
+#   e.g. https://github.com/DTT-JP/sweet-ime-lite/releases/download/assets-v3.
+#   https://hf.co/DTT-JP/sweet-ime-lite-assets/resolve/main also works (curl -L follows it).
 #
 # Environment:
-#   ASSETS_BASE_URL  alternative host base URL (Hugging Face, etc.); unset = GitHub Releases
-#   ASSETS_REPO      owner/name (default: $GITHUB_REPOSITORY, then `git remote origin`,
-#                    then DTT-JP/sweet-ime-lite)
-#   ASSETS_TAG       release tag that holds the assets (default: assets-v1)
+#   ASSETS_BASE_URL  host base URL (default: Hugging Face)
 #   GITHUB_TOKEN     optional token, for a private GitHub repository
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DATA="$ROOT/data"
-TAG="${ASSETS_TAG:-assets-v1}"
-REPO="${ASSETS_REPO:-${GITHUB_REPOSITORY:-}}"
-BASE_URL="${ASSETS_BASE_URL:-}"
+BASE_URL="${ASSETS_BASE_URL:-https://huggingface.co/DTT-JP/sweet-ime-lite-assets/resolve/main}"
 BASE_URL="${BASE_URL%/}"
-DEFAULT_REPO="DTT-JP/sweet-ime-lite"
 FROM=""
 WITH_FULL=0
 FORCE=0
@@ -74,23 +67,13 @@ sha256_of() {
   fi
 }
 
-# dest file name | release asset name | SHA-256 | bytes
+# destination file name | hosted asset name | SHA-256 | bytes
 FILES=(
   "system-aquos.dict|sw02_d7000_k1024r.dict|63db32c52c79bf8781744933cfb388a2f906106d829c675c7a83f1a00b9891ff|14175519"
   "zenzlite.swz|v3_xsmall-iq4wte-p192.swz|735dbca22ef4f599c6c352a70c41e6aff7462b657847a83b7b40dec572ec201f|12394176"
 )
 if [ "$WITH_FULL" = "1" ]; then
   FILES+=("system.dict|system.dict|3431e97fe8d9575f767ddc1a7888ef3c525a32deaa871d1733c489d87d781e03|86552617")
-fi
-
-if [ -z "$FROM" ] && [ -z "$BASE_URL" ] && [ -z "$REPO" ]; then
-  origin="$(git -C "$ROOT" remote get-url origin 2>/dev/null || true)"
-  if [ -n "$origin" ]; then
-    REPO="$(printf '%s' "$origin" | sed -E 's#^git@github\.com:##; s#^https?://github\.com/##; s#\.git$##')"
-  fi
-fi
-if [ -z "$FROM" ] && [ -z "$BASE_URL" ] && [ -z "$REPO" ]; then
-  REPO="$DEFAULT_REPO"
 fi
 
 if [ -z "$FROM" ] && ! command -v curl >/dev/null 2>&1; then
@@ -126,15 +109,7 @@ for spec in "${FILES[@]}"; do
     echo "Copying $src"
     cp "$src" "$target.part"
   else
-    if [ -n "$BASE_URL" ]; then
-      url="$BASE_URL/$asset"
-    else
-      if [ -z "$REPO" ]; then
-        echo "ERROR: リポジトリが分かりません。ASSETS_REPO=owner/name を設定するか --from=DIR を使ってください。" >&2
-        exit 1
-      fi
-      url="https://github.com/$REPO/releases/download/$TAG/$asset"
-    fi
+    url="$BASE_URL/$asset"
     echo "Downloading $url"
     auth=()
     case "$url" in
@@ -147,11 +122,7 @@ for spec in "${FILES[@]}"; do
     if ! curl -fsSL --retry 3 --retry-delay 2 --proto '=https' "${auth[@]}" -o "$target.part" "$url"; then
       rm -f "$target.part"
       echo "ERROR: ダウンロードに失敗しました: $url" >&2
-      if [ -n "$BASE_URL" ]; then
-        echo "       ASSETS_BASE_URL ($BASE_URL) に $asset があるか確認してください（data/assets.json）。" >&2
-      else
-        echo "       Release '$TAG' に $asset がアップロードされているか確認してください（data/assets.json）。" >&2
-      fi
+      echo "       ASSETS_BASE_URL ($BASE_URL) に $asset があるか確認してください（data/assets.json）。" >&2
       exit 1
     fi
   fi
