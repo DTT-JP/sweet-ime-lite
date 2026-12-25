@@ -1,6 +1,33 @@
 #[allow(unused_imports)] // SSE/AVX2/NEON helpers only used on those targets
 use super::*;
 
+/// Fast scalar `exp(x)` with the same Cody-Waite range reduction and
+/// degree-5 polynomial as the x86 AVX2 and AArch64 NEON kernels. The
+/// generic ARMv7 path previously called libm's `expf` for every GELU and
+/// softmax element; this keeps the approximation consistent across targets
+/// and avoids those per-element libm calls. Accurate to `< 1e-6`.
+#[inline]
+pub(crate) fn fast_exp_f32(x: f32) -> f32 {
+    const LOG2_E: f32 = std::f32::consts::LOG2_E;
+    let x = x.clamp(-88.376_26, 88.376_26);
+    // Round to nearest-even without calling libm `rintf()` on ARMv7: adding
+    // and subtracting 1.5*2^23 rounds any |value| < 2^22 under the default
+    // round-to-nearest mode. `x * LOG2_E` is bounded by the clamp above.
+    let scaled = x * LOG2_E;
+    let fx = (scaled + 12_582_912.0) - 12_582_912.0;
+    let mut r = x - fx * 0.693_359_4;
+    r -= fx * -2.121_944_4e-4;
+    let mut p = 1.388_888_9e-3;
+    p = p * r + 8.333_334e-3;
+    p = p * r + 4.166_666_8e-2;
+    p = p * r + 1.666_666_7e-1;
+    p = p * r + 0.5;
+    p = p * (r * r) + (r + 1.0);
+    let k = fx as i32;
+    let pow2k = f32::from_bits(((k + 127) as u32) << 23);
+    p * pow2k
+}
+
 /// Vector dot product `sum_i a[i] * b[i]`.
 #[inline]
 pub(crate) fn dot_f32(a: &[f32], b: &[f32]) -> f32 {
@@ -328,9 +355,21 @@ pub(crate) fn gelu_f32(v: &mut [f32]) {
     #[allow(unreachable_code)]
     {
         const C: f32 = -1.595_769_2;
-        for x in v {
+        #[cfg(target_arch = "arm")]
+        let start = if super::armv7::available() {
+            let n4 = v.len() & !3;
+            if n4 > 0 {
+                unsafe { super::armv7::sweet_zenz_gelu_f32(v.as_mut_ptr(), n4 as u32) };
+            }
+            n4
+        } else {
+            0
+        };
+        #[cfg(not(target_arch = "arm"))]
+        let start = 0;
+        for x in &mut v[start..] {
             let exponent = C * (*x + 0.044715 * *x * *x * *x);
-            *x /= 1.0 + exponent.exp();
+            *x /= 1.0 + fast_exp_f32(exponent);
         }
     }
 }
@@ -1028,10 +1067,31 @@ pub(crate) fn log_sum_exp_with_max_f32(logits: &[f32], mx: f32) -> f32 {
         return unsafe { log_sum_exp_with_max_neon(logits, mx) };
     }
     #[allow(unreachable_code)]
-    {
-        let sum: f32 = logits.iter().map(|v| (v - mx).exp()).sum();
-        sum.ln()
+    log_sum_exp_generic(logits, mx)
+}
+
+/// Portable log-sum-exp used on targets without a SIMD implementation.
+#[inline]
+fn log_sum_exp_generic(logits: &[f32], mx: f32) -> f32 {
+    #[cfg(target_arch = "arm")]
+    if super::armv7::available() {
+        let n4 = logits.len() & !3;
+        let mut sum = 0.0f32;
+        unsafe {
+            super::armv7::sweet_zenz_exp_sum_f32(
+                logits.as_ptr(),
+                n4 as u32,
+                &mx,
+                &mut sum,
+            );
+        }
+        for &v in &logits[n4..] {
+            sum += fast_exp_f32(v - mx);
+        }
+        return sum.ln();
     }
+    let sum: f32 = logits.iter().map(|v| fast_exp_f32(v - mx)).sum();
+    sum.ln()
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -1117,8 +1177,7 @@ pub(crate) fn log_normalizer_f32(logits: &[f32]) -> (f32, f32) {
     #[allow(unreachable_code)]
     {
         let mx = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-        let sum: f32 = logits.iter().map(|v| (v - mx).exp()).sum();
-        (mx, sum.ln())
+        (mx, log_sum_exp_generic(logits, mx))
     }
 }
 
@@ -1376,7 +1435,7 @@ pub(super) fn swiglu_row_f32(gate: &mut [f32], up: &[f32]) {
     }
     #[allow(unreachable_code)]
     for (g, &u) in gate.iter_mut().zip(up) {
-        *g = (*g / (1.0 + (-*g).exp())) * u;
+        *g = (*g / (1.0 + fast_exp_f32(-*g))) * u;
     }
 }
 

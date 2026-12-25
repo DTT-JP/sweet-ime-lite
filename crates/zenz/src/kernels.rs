@@ -7,6 +7,8 @@ use std::sync::Arc;
 use std::sync::OnceLock;
 
 pub(crate) mod quantized;
+#[cfg(target_arch = "arm")]
+pub(crate) mod armv7;
 #[cfg(target_arch = "x86_64")]
 mod sse;
 pub use quantized::{

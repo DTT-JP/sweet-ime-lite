@@ -240,17 +240,22 @@ impl Zenz {
             if tid == tokenizer.eos || tid == tokenizer.bos {
                 continue;
             }
-            let piece = tokenizer.decode(&[tid]);
+            let bytes = tokenizer.piece_bytes(tid);
             let mut chars = 0usize;
             let mut bad = false;
             let mut has_replacement = false;
-            for c in piece.chars() {
+            let mut count = |c: char| {
                 if c == '\u{FFFD}' {
                     has_replacement = true;
                 } else if c.is_control() || matches!(c, '\u{EE00}'..='\u{EE02}') {
                     bad = true;
                 }
                 chars += 1;
+            };
+            if let Ok(piece) = std::str::from_utf8(bytes) {
+                piece.chars().for_each(&mut count);
+            } else {
+                String::from_utf8_lossy(bytes).chars().for_each(&mut count);
             }
             token_char_len[id] = chars.min(u16::MAX as usize) as u16;
             invalid_token[id] = bad && !has_replacement;

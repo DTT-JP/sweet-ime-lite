@@ -419,13 +419,24 @@ impl Tokenizer {
         for &id in ids {
             let idx = id as usize;
             if idx < max_id {
-                let s = self.decoder_offs[idx] as usize;
-                let e = self.decoder_offs[idx + 1] as usize;
-                bytes.extend_from_slice(&self.decoder_bytes[s..e]);
+                bytes.extend_from_slice(self.piece_bytes(id));
             }
         }
         String::from_utf8(bytes)
             .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
+    }
+
+    /// Raw byte-level piece of one token, without allocating or decoding.
+    #[inline]
+    pub(crate) fn piece_bytes(&self, id: u32) -> &[u8] {
+        let idx = id as usize;
+        let Some(&start) = self.decoder_offs.get(idx) else {
+            return &[];
+        };
+        let Some(&end) = self.decoder_offs.get(idx + 1) else {
+            return &[];
+        };
+        &self.decoder_bytes[start as usize..end as usize]
     }
 }
 
