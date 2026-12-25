@@ -937,7 +937,7 @@ impl Converter {
                     return true;
                 }
                 let connection = match (conn_row, previous) {
-                    (Some(row), _) => i32::from(row[lid as usize]),
+                    (Some(row), _) => row.get(lid as usize),
                     (None, Some(rid)) => self.dict.connection(rid, lid),
                     (None, None) => 0,
                 };
@@ -1079,7 +1079,7 @@ impl Converter {
                 break;
             }
             let connection = match (conn_row, previous) {
-                (Some(row), _) => i32::from(row[entry.lid as usize]),
+                (Some(row), _) => row.get(entry.lid as usize),
                 (None, Some(rid)) => self.dict.connection(rid, entry.lid),
                 (None, None) => 0,
             };

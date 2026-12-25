@@ -240,7 +240,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         aquosKeycodeLog = Prefs.aquosKeycodeLog(this);
         aquosClearLongAll = Prefs.aquosClearLongAll(this);
         try {
-            zlOn = new Prefs.Engine(this).get("zenzlite");
+            zlOn = !AssetCatalog.MODEL_NONE_ID.equals(AssetStore.activeModelId(this));
         } catch (RuntimeException e) {
             zlOn = true;
         }
@@ -442,34 +442,25 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         super.onDestroy();
     }
 
-    /** Copies the dictionary out of the APK (once per version) and loads it. */
+    /** Copies the bundled dictionary and model out of the APK (once per update) and loads them. */
     private void loadEngine() {
         if (ready || loading) return;
         loading = true;
         new Thread(() -> {
             try {
-                File dict = new File(getFilesDir(), "system.dict");
-                File stamp = new File(getFilesDir(), "system.dict.version");
-                PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
-                String want = pi.versionName + "/" + pi.lastUpdateTime;
-                String have = stamp.exists()
-                        ? new String(Files.readAllBytes(stamp.toPath()), StandardCharsets.UTF_8) : "";
-                if (!dict.exists() || !want.equals(have)) {
-                    File tmp = new File(getFilesDir(), "system.dict.tmp");
-                    try {
-                        try (InputStream in = getAssets().open("system.dict");
-                             OutputStream out = new FileOutputStream(tmp)) {
-                            byte[] buf = new byte[1 << 20];
-                            int n;
-                            while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
-                        }
-                        if (!tmp.renameTo(dict)) throw new java.io.IOException("rename failed");
-                        Files.write(stamp.toPath(), want.getBytes(StandardCharsets.UTF_8));
-                    } finally {
-                        tmp.delete();
-                    }
+                // v3: bundled defaults go to files/dicts/ (SWDICT02 d7000) and
+                // files/models/ (xsmall p192); the saved profile follows.
+                String err = AssetStore.ensureBundled(getApplicationContext());
+                if (err != null) Log.w(TAG, err);
+                AssetStore.Selection sel = AssetStore.currentSelection(getApplicationContext());
+                if (sel.dict == null) throw new java.io.IOException("bundled dictionary missing");
+                boolean ok = Native.init(sel.dict.getAbsolutePath(), getFilesDir().getAbsolutePath());
+                if (ok) {
+                    String status = Native.switchAssets(sel.dict.getAbsolutePath(),
+                            sel.model == null ? "" : sel.model.getAbsolutePath(),
+                            getFilesDir().getAbsolutePath());
+                    Log.i(TAG, "assets: " + status);
                 }
-                boolean ok = Native.init(dict.getAbsolutePath(), getFilesDir().getAbsolutePath());
                 Log.i(TAG, "dictionary loaded: " + ok);
                 ready = ok;
             } catch (Exception e) {
@@ -2541,21 +2532,21 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         aquosShift = false;
     }
 
-    /** Quick ZenzLite v2 switch (F3 / quick menu), saved to config.toml. */
+    /** Quick ZenzLite v2 switch (quick menu): swaps the model between the
+     *  bundled default (標準 xsmall p192) and 「モデルなし」. */
     private void toggleZenzlite() {
-        Prefs.Engine e = new Prefs.Engine(this);
-        boolean on = !e.get("zenzlite");
-        try {
-            e.save("zenzlite", on);
-        } catch (Exception ex) {
-            Toast.makeText(this, "保存できませんでした", Toast.LENGTH_SHORT).show();
-            return;
+        boolean toNone = !AssetCatalog.MODEL_NONE_ID.equals(AssetStore.activeModelId(this));
+        String dictId = AssetStore.activeDictId(this);
+        String modelId = toNone ? AssetCatalog.MODEL_NONE_ID : AssetCatalog.defaultModel().id;
+        String err = AssetStore.applySelection(getApplicationContext(), dictId, modelId);
+        if (err != null && !err.isEmpty()) {
+            Toast.makeText(this, err, Toast.LENGTH_LONG).show();
         }
-        zlOn = on;
         if (ctx != 0) Native.reloadOptions(ctx);
-        zlEnabled = on && Native.zenzliteActive();
-        String active = zlEnabled ? "（有効）" : "";
-        Toast.makeText(this, "ZenzLite v2: " + (on ? "オン" : "オフ") + active,
+        loadAquosPrefs();
+        boolean active = !toNone && zlEnabled;
+        String note = active ? "（有効）" : toNone ? "（モデルなし）" : "（未搭載）";
+        Toast.makeText(this, "ZenzLite v2: " + (toNone ? "オフ" : "オン") + note,
                 Toast.LENGTH_SHORT).show();
         updateAquosStatus();
     }
