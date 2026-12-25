@@ -115,6 +115,8 @@ assert 'toggleZenzlite();' in ime and 'KEYCODE_F3' not in ime, \
 toggle_zenzlite = method_body(ime, 'private void toggleZenzlite()')
 assert toggle_zenzlite.index('assetWorker.execute') < toggle_zenzlite.index('AssetStore.applySelection') \
        < toggle_zenzlite.index('main.post'), 'ZenzLite model switching must run off the IME thread'
+assert 'if (destroyed) return;' in toggle_zenzlite, \
+    'asset switch completion must ignore a destroyed IME service'
 assert 'assetWorker.shutdownNow()' in method_body(ime, 'public void onDestroy()'), \
     'asset worker must stop when the IME service is destroyed'
 

@@ -173,6 +173,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     private View undoButton;
     private View cloudButton;
     private boolean cloudEnabled;
+    private boolean destroyed;
     private final ExecutorService cloudWorker = Executors.newSingleThreadExecutor();
     private final ExecutorService assetWorker = Executors.newSingleThreadExecutor();
     private boolean zenzliteSwitching;
@@ -423,6 +424,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
 
     @Override
     public void onDestroy() {
+        destroyed = true;
         main.removeCallbacksAndMessages(null);
         cancelAquosTimer();
         stopClearRepeat();
@@ -2550,7 +2552,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         assetWorker.execute(() -> {
             final String err = AssetStore.applySelection(getApplicationContext(), dictId, modelId);
             main.post(() -> {
-                if (isDestroyed()) return;
+                if (destroyed) return;
                 zenzliteSwitching = false;
                 if (ctx != 0) Native.reloadOptions(ctx);
                 loadAquosPrefs();
