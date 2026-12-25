@@ -9,8 +9,8 @@ use jni::{JNIEnv, JavaVM};
 use sweet_engine::{UserDictionary, alpha_feedback, user_dict::DEFAULT_POS};
 
 use super::{
-    Context, FIELD, cancel_refine, converter, feedback_debug, init, pack_zenz, refine,
-    refresh_converter, zenzlite_active,
+    Context, FIELD, cancel_refine, converter, feedback_debug, init, init_paths, pack_zenz,
+    refine, refresh_converter, zenzlite_active,
 };
 use crate::aquos::{AquosKeypad, InputMode, Layout};
 
