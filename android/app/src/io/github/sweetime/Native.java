@@ -188,7 +188,7 @@ final class Native {
      * Returns U+001F-separated fields: OK|FALLBACK|ERROR, dict path, model path,
      * zl|none, message.
      */
-    static native String switchAssets(String dictPath, String modelPath);
+    static native String switchAssets(String dictPath, String modelPath, String filesDir);
     /** Active asset state: dict path, model path, zl|none, neural, zenzlite. */
     static native String assetsInfo();
 

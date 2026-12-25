@@ -8,6 +8,7 @@
     "url": "https://huggingface.co/collections/dtt-jp/sweetime-lite-6b2e3657d9826b02a58eca7a"
   },
   "hosting": {
+    "default": "huggingface",
     "huggingface_assets": {
       "repo": "DTT-JP/sweet-ime-lite-assets",
       "base_url": "https://huggingface.co/DTT-JP/sweet-ime-lite-assets/resolve/main",
@@ -40,9 +41,10 @@
     },
     "github_release": {
       "repo": "DTT-JP/sweet-ime-lite",
-      "tag": "assets-v1",
-      "url_template": "https://github.com/DTT-JP/sweet-ime-lite/releases/download/assets-v1/{asset}",
-      "note": "Legacy fallback for the optional full dictionary (system.dict, --with-full-dict). Dictionaries and models now come from Hugging Face by default."
+      "tag": "assets-v3",
+      "optional": true,
+      "url_template": "https://github.com/DTT-JP/sweet-ime-lite/releases/download/assets-v3/{asset}",
+      "note": "Optional alternative host via ASSETS_BASE_URL. The full dictionary (system.dict) is not on the default Hugging Face host: use ASSETS_FULL_DICT_URL or generate it locally."
     }
   },
   "files": [
@@ -74,7 +76,8 @@
       "required": false,
       "repo": null,
       "url": null,
-      "note": "上流フル辞書（任意・--with-full-dict で取得。GitHub Release assets-v1 または ASSETS_BASE_URL から）"
+      "env": "ASSETS_FULL_DICT_URL",
+      "note": "上流フル辞書（任意。既定のHugging Faceホストでは配信していないため、ASSETS_FULL_DICT_URLまたはローカル生成で取得）"
     }
   ],
   "profiles": [

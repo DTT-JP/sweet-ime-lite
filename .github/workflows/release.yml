@@ -116,7 +116,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0, ref: '${{ needs.version.outputs.sha }}' }
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: android-release, path: out }
 
       - name: Package ZIP + SHA256SUMS.txt

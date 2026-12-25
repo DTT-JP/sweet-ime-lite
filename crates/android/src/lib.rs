@@ -58,6 +58,7 @@ const ITEM: char = '\u{1e}';
 /// (learning history > user dictionary > system dictionary, deduplicated).
 const AQUOS_SUGGESTION_LIMIT: usize = 12;
 
+
 static DICT_PATH: RwLock<Option<PathBuf>> = RwLock::new(None);
 
 /// Which reranker profile the app chose in the 「辞書・モデル切替」 screen.
@@ -76,6 +77,19 @@ static MODEL_SELECTION: RwLock<ModelSelection> = RwLock::new(ModelSelection::Def
 
 /// The app's files directory, where the bundled ZenzLite v2 model is copied.
 static FILES_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Configures Android's per-user paths independently of the active dictionary.
+/// Settings may switch assets before the input method initializes its engine.
+fn init_paths(files_dir: &str) {
+    let files_dir = PathBuf::from(files_dir);
+    FILES_DIR.get_or_init(|| {
+        let base = files_dir.join("sweet-ime");
+        paths::set_config_dir_override(base.clone());
+        paths::set_data_dir_override(base);
+        paths::set_cache_dir_override(files_dir.join("cache").join("sweet-ime"));
+        files_dir
+    });
+}
 
 /// Path of the bundled ZenzLite v2 model (`zenzlite.swz`) copied out of the
 /// APK assets (legacy v2 location; v3 keeps models under `files/models/`).
@@ -446,14 +460,10 @@ pub fn init(dict: PathBuf, files_dir: &str) -> bool {
         .num_threads(2)
         .thread_name(|i| format!("sweet-zenz-{i}"))
         .build_global();
-    let _ = FILES_DIR.get_or_init(|| PathBuf::from(files_dir));
+    init_paths(files_dir);
     {
         let mut slot = DICT_PATH.write().unwrap_or_else(|e| e.into_inner());
         if slot.is_none() {
-            let base = Path::new(files_dir).join("sweet-ime");
-            paths::set_config_dir_override(base.clone());
-            paths::set_data_dir_override(base);
-            paths::set_cache_dir_override(Path::new(files_dir).join("cache").join("sweet-ime"));
             *slot = Some(dict);
         }
     }

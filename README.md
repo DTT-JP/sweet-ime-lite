@@ -223,8 +223,8 @@ main への PR（dev のみ）    pr-main.yml      ───┼─▶ _android.y
 | `dev-release.yml` | push → `dev` | 検証＋APK＋Pre-release | リリース鍵（無ければデバッグ鍵） | Pre-release `dev-<sha>` |
 | `release.yml` | tag `v*` push / `workflow_dispatch` | 検証＋リリースビルド＋GitHub Release | **リリース鍵必須** | `SweetIME-Android.apk` / `SweetIME-Lite-<version>-armv7a.zip` / `SHA256SUMS.txt` |
 
-**最初の一度だけ必要な設定**（リポジトリ作成・`git push`・Secrets 4 つ・`assets-v1` への辞書/モデル添付・
-アップデート参照先の確認）は [`docs/SECRETS_SETUP.md`](docs/SECRETS_SETUP.md) にまとめています。
+**最初の一度だけ必要な設定**（リポジトリ作成・`git push`・Secrets 4 つ・アップデート参照先の確認）は
+[`docs/SECRETS_SETUP.md`](docs/SECRETS_SETUP.md) にまとめています。
 
 ## インストール
 

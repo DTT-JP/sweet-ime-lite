@@ -112,6 +112,13 @@ assert 'KEYCODE_SOFT_RIGHT' not in ime, 'SweetIme must route right soft (F2) thr
 assert 'KEYCODE_SOFT_LEFT' not in ime, 'SweetIme must route left soft (F1) through AquosKeys'
 assert 'toggleZenzlite();' in ime and 'KEYCODE_F3' not in ime, \
     'Shift is F3 via AquosKeys/Native; ZenzLite never bound to F3 directly'
+toggle_zenzlite = method_body(ime, 'private void toggleZenzlite()')
+assert toggle_zenzlite.index('assetWorker.execute') < toggle_zenzlite.index('AssetStore.applySelection') \
+       < toggle_zenzlite.index('main.post'), 'ZenzLite model switching must run off the IME thread'
+assert 'if (destroyed) return;' in toggle_zenzlite, \
+    'asset switch completion must ignore a destroyed IME service'
+assert 'assetWorker.shutdownNow()' in method_body(ime, 'public void onDestroy()'), \
+    'asset worker must stop when the IME service is destroyed'
 
 # --- S-Shoin coexistence golden gate (#1143 / #1157) ----------------------
 # isActiveTextTarget(): EditorInfo != null, not TYPE_NULL, input view shown.

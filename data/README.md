@@ -5,20 +5,21 @@
 
 `bash scripts/fetch-assets.sh` を実行すると、Hugging Face から取得して SHA-256 とサイズを検証したうえで `data/` に配置します:
 
-1. **辞書**: `DTT-JP/sweet-ime-lite-assets`（環境変数 `ASSETS_BASE_URL` で上書き可能）
-2. **モデル**: 専用モデルリポジトリ `DTT-JP/zenzlite-v3-xsmall-iq4xs`（環境変数 `MODEL_BASE_URL` で上書き可能）
+1. **既定（辞書）**: Hugging Face `DTT-JP/sweet-ime-lite-assets`。特別な設定は不要です。
+2. **既定（モデル）**: Hugging Face の専用モデルリポジトリ `DTT-JP/zenzlite-v3-xsmall-iq4xs`。
+3. **別のホストを使う場合**: 環境変数 `ASSETS_BASE_URL`（辞書）・`MODEL_BASE_URL`（モデル）にベース URL を指定します。
 
-```sh
-# 既定（Hugging Face: 辞書は assets リポ、モデルは専用モデルリポ）
-bash scripts/fetch-assets.sh
+   ```sh
+   ASSETS_BASE_URL=https://huggingface.co/DTT-JP/sweet-ime-lite-assets/resolve/main \
+   MODEL_BASE_URL=https://huggingface.co/DTT-JP/zenzlite-v3-xsmall-iq4xs/resolve/main \
+     bash scripts/fetch-assets.sh
+   ```
 
-# 取得先を上書きする例（https://hf.co/<repo>/resolve/main の短縮形も可）
-ASSETS_BASE_URL=https://huggingface.co/DTT-JP/sweet-ime-lite-assets/resolve/main \
-MODEL_BASE_URL=https://huggingface.co/DTT-JP/zenzlite-v3-xsmall-iq4xs/resolve/main \
-  bash scripts/fetch-assets.sh
-```
-
-CI ではリポジトリ変数 `ASSETS_BASE_URL` / `MODEL_BASE_URL` を設定すると `.github/workflows/_android.yml` がそのまま使います。
+   `https://hf.co/<repo>/resolve/main` の短縮形も使えます（`hf.co` は `huggingface.co` に転送）。
+   GitHub Release を使う場合は `ASSETS_BASE_URL` に、その Release のダウンロード URL
+   （例: `https://github.com/DTT-JP/sweet-ime-lite/releases/download/assets-v3`）を指定し、
+   `assets.json` 記載のファイルを添付します。CI はリポジトリ変数 `ASSETS_BASE_URL` / `MODEL_BASE_URL` が
+   空または未設定なら、既定の Hugging Face を使います。
 
 Hugging Face Collection **SweetIME Lite**: <https://huggingface.co/collections/dtt-jp/sweetime-lite-6b2e3657d9826b02a58eca7a>
 
@@ -26,7 +27,11 @@ Hugging Face Collection **SweetIME Lite**: <https://huggingface.co/collections/d
 |---|---|---:|---|
 | `system-aquos.dict`（`sw02_d7000_k1024r.dict`、SWDICT02） | `DTT-JP/sweet-ime-lite-assets` | 14,175,519 B | `63db32c52c79bf8781744933cfb388a2f906106d829c675c7a83f1a00b9891ff` |
 | `zenzlite.swz`（`v3_xsmall-iq4wte-p192.swz`、xsmall p192） | `DTT-JP/zenzlite-v3-xsmall-iq4xs` | 12,394,176 B | `735dbca22ef4f599c6c352a70c41e6aff7462b657847a83b7b40dec572ec201f` |
-| `system.dict`（任意・フル辞書） | GitHub Release `assets-v1` / `ASSETS_BASE_URL` | 86,552,617 B | `3431e97fe8d9575f767ddc1a7888ef3c525a32deaa871d1733c489d87d781e03` |
+| `system.dict`（任意・フル辞書） | GitHub Release `assets-v3` / `ASSETS_FULL_DICT_URL` / ローカル生成 | 86,552,617 B | `3431e97fe8d9575f767ddc1a7888ef3c525a32deaa871d1733c489d87d781e03` |
+
+`system.dict` は既定の Hugging Face ホストでは配信していません。必要な場合は
+`scripts/build-dictionary.ps1 -Output data/system.dict` で生成するか、`ASSETS_FULL_DICT_URL` にファイルの直接 URL を指定して
+`bash scripts/fetch-assets.sh --with-full-dict` を実行してください。既存の `data/system.dict` は同コマンドで SHA-256 を検証します。
 
 アプリ内の「辞書・モデル切替」で選べる任意プロファイル（`assets.json` の `profiles` / `hf_upload`）:
 
@@ -42,4 +47,4 @@ Hugging Face Collection **SweetIME Lite**: <https://huggingface.co/collections/d
 - `scripts/build-aquos.sh` は `data/system-aquos.dict` と `data/zenzlite.swz` を `assets/system.dict`・`assets/zenzlite.swz` として APK に同梱します
   （初回起動時に `files/dicts/sw02_d7000_k1024r.dict` と `files/models/v3_xsmall-iq4wte-p192.swz` へコピー）。
 - 任意プロファイルは APK に入れず、アプリから Hugging Face（辞書は `DTT-JP/sweet-ime-lite-assets`、モデルは上表の専用モデルリポジトリ）を取得するか端末から読み込みます。
-- `data/system.dict`（フル辞書）は任意です（`--with-full-dict` で取得。無くても `cargo test` の該当テストはスキップされます）。
+- `data/system.dict`（フル辞書）は任意です（上記の方法で用意します。無くても `cargo test` の該当テストはスキップされます）。
