@@ -85,6 +85,8 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     // ---- AQUOSケータイ3 compact flip-phone panel (status bar + N-row candidates) ----
     /** Columns of the bottom candidate grid. */
     private static final int AQUOS_COLS = 3;
+    /** Max wrapped lines of one candidate chip (long predictions wrap instead of being cut at 4). */
+    private static final int AQUOS_CANDIDATE_MAX_LINES = 12;
     /** Left soft key: held at least this long opens the IME quick menu. */
     private static final long AQUOS_SOFT_LONG_MS = 600;
     /** How long the clear key must be held before it starts repeating. */
@@ -104,7 +106,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     };
     /** IME quick menu (left soft key long press). */
     private static final String[] AQUOS_QUICK_LABELS = {
-            "入力方式", "ZenzLite v2", "候補の行数", "クリップボード", "設定を開く"
+            "入力方式", "ZenzLite v2", "候補の行数", "クリップボード", "設定を開く", "IMEを閉じる"
     };
     private boolean softLeftDown;
     private boolean softLeftLongFired;
@@ -133,6 +135,8 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     private final java.util.ArrayList<View> aquosCandidateViews = new java.util.ArrayList<>();
     /** ZenzLite actually refined the current live conversion / candidate list. */
     private boolean zlLive;
+    /** True from the moment Native.refine() starts until its result/error arrives (UI thread). */
+    private boolean zlRunning;
     private String zlSurface = "";
     /** The preedit text of the last applied snapshot (to tell changed/unchanged). */
     private String lastPreedit = "";
@@ -348,11 +352,28 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         @Override
         public void run() {
             if (!started.compareAndSet(false, true)) return;
+            // 稼働表示はモデル実行を始めた時点で出す (以前は完了後の zlLive だけで点灯していた)。
+            main.post(() -> setZlRunning(this, true));
             long t0 = android.os.SystemClock.elapsedRealtime();
             String surface = Native.refine(reading, left);
             elapsedMs = android.os.SystemClock.elapsedRealtime() - t0;
-            main.post(() -> onRefined(this, surface));
+            main.post(() -> {
+                setZlRunning(this, false);
+                onRefined(this, surface);
+            });
         }
+    }
+
+    /**
+     * Turns the ZL稼働 badge on when Native.refine() starts and off when the job ends
+     * (done / cancelled / error). Always called on the main thread; a result from a
+     * superseded job never clears the indicator of the current one.
+     */
+    private void setZlRunning(LiveJob job, boolean running) {
+        if (job != null && job != liveJob && job != pendingEnter) return;
+        if (zlRunning == running) return;
+        zlRunning = running;
+        if (aquosStatus != null) updateAquosStatus();
     }
 
     /** Logs the ZL summary under tag SweetIME only when ZlDiagnostics asks (non-spammy). */
@@ -370,6 +391,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         liveJob = null;
         pendingEnter = null;
         main.removeCallbacks(enterTimeout);
+        setZlRunning(null, false);
     }
 
     private LiveJob jobFor(String request) {
@@ -1692,6 +1714,25 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     }
 
     /**
+     * Closes the IME on purpose from the keypad: the quick menu's 「IMEを閉じる」
+     * entry, or 戻る (BACK / ESCAPE) while there is nothing being composed or
+     * cleared. requestHideSelf(0) hides the window; tapping the text field again
+     * brings it back.
+     */
+    private void closeIme() {
+        main.removeCallbacks(softLeftLong);
+        main.removeCallbacks(softRightLong);
+        softLeftDown = false;
+        softLeftLongFired = false;
+        softRightDown = false;
+        softRightLongFired = false;
+        stopClearRepeat();
+        cancelAquosTimer();
+        if (aquosQuickOpen) closeAquosQuickMenu();
+        requestHideSelf(0);
+    }
+
+    /**
      * The hardware 「文字」 key (Shift): SWITCH_CHARSET (95), LANGUAGE_SWITCH
      * (204), F3 (133, what the AQUOSケータイ3 文字 key sends) or the optional
      * configured code. It is Shift only - never ZenzLite v2.
@@ -1772,9 +1813,16 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         }
         // ---- Clear / Back (BACK=4, DEL, ESCAPE): short = delete 1 char;
         //      long = continuous repeat delete (or full clear when the setting is ON).
-        //      Idle: Back / Del belong to the foreground app / editor. ----
+        //      Idle (nothing pending / composing / preview): 戻る (BACK/ESCAPE) closes
+        //      the IME; DEL still belongs to the foreground app / editor. ----
         if (AquosKeys.isClearOrBack(keyCode)) {
-            if (!isAquosHoldingInput()) return false;
+            if (!isAquosHoldingInput()) {
+                if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE) {
+                    if (event.getRepeatCount() == 0) closeIme();
+                    return true;
+                }
+                return false;
+            }
             return handleAquosClearKey(keyCode, event);
         }
         // ---- Center / 決定 (DPAD_CENTER=23, ENTER, NUMPAD_ENTER): decides only
@@ -1787,6 +1835,10 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         }
         if (aquosLayout == 2) return false; // 通常: upstream hardware keys
         // ---- D-pad on the candidate grid (when no kana is pending) ----
+        if (aquosPending.isEmpty() && aquosSel >= 0 && candidateItems.length > 0
+                && scrollAquosSelectedCell(keyCode)) {
+            return true;
+        }
         if (aquosPending.isEmpty() && aquosSel >= 0 && candidateItems.length > 1
                 && handleAquosGridKey(keyCode)) {
             return true;
@@ -2065,7 +2117,8 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
             aquosQuickActivate(aquosQuickIndex);
             return true;
         }
-        if (keyCode >= KeyEvent.KEYCODE_1 && keyCode <= KeyEvent.KEYCODE_5) {
+        if (keyCode >= KeyEvent.KEYCODE_1
+                && keyCode <= KeyEvent.KEYCODE_1 + AQUOS_QUICK_LABELS.length - 1) {
             aquosQuickActivate(keyCode - KeyEvent.KEYCODE_1);
             return true;
         }
@@ -2107,11 +2160,16 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
                 openAquosClipboard();
                 break;
             }
-            default: {
+            case 4: {
                 closeAquosQuickMenu();
                 Intent intent = new Intent(this, SettingsActivity.class);
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(intent);
+                break;
+            }
+            default: {
+                // 6 IMEを閉じる: close the keyboard without deleting any text.
+                closeIme();
                 break;
             }
         }
@@ -2178,6 +2236,49 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         // 4) Highlighted candidate safety.
         if (aquosSel >= 0 && candidateItems.length > 0 && commitAquosCandidate()) return true;
         // Nothing of ours to decide: pass the key to the app / OS.
+        return false;
+    }
+
+    /**
+     * A candidate chip taller than the visible candidate area (a very long
+     * prediction that wraps past the row clamp) is read by scrolling it up/down
+     * with the D-pad before the selection moves on.
+     */
+    private boolean scrollAquosSelectedCell(int keyCode) {
+        if (aquosScroll == null) return false;
+        if (keyCode != KeyEvent.KEYCODE_DPAD_UP && keyCode != KeyEvent.KEYCODE_DPAD_DOWN) return false;
+        if (aquosSel < 0 || aquosSel >= aquosCandidateViews.size()) return false;
+        View cell = aquosCandidateViews.get(aquosSel);
+        if (cell == null) return false;
+        int vh = aquosScroll.getHeight();
+        if (vh <= 0) return false;
+        int top = 0;
+        View v = cell;
+        while (v != null && v != aquosGrid) {
+            top += v.getTop();
+            v = v.getParent() instanceof View ? (View) v.getParent() : null;
+        }
+        int bottom = top + cell.getHeight();
+        if (bottom - top <= vh) return false; // chip fits: normal grid navigation
+        int sy = aquosScroll.getScrollY();
+        int page = Math.max(dp(24), vh * 3 / 4);
+        if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+            if (bottom > sy + vh) {
+                int ty = Math.min(sy + page, bottom - vh);
+                if (ty > sy) {
+                    aquosScroll.smoothScrollTo(0, ty);
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (top < sy) {
+            int ty = Math.max(sy - page, top);
+            if (ty < sy) {
+                aquosScroll.smoothScrollTo(0, ty);
+                return true;
+            }
+        }
         return false;
     }
 
@@ -2729,7 +2830,10 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         aquosStatus.addView(aquosShiftBadge, new LinearLayout.LayoutParams(dp(16), dp(20)));
         aquosNoteBadge = aquosBadge(11, t);
         aquosNoteBadge.setSingleLine(true);
-        aquosNoteBadge.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        // Long status notes scroll left-right instead of stopping at "…".
+        aquosNoteBadge.setEllipsize(android.text.TextUtils.TruncateAt.MARQUEE);
+        aquosNoteBadge.setMarqueeRepeatLimit(-1);
+        aquosNoteBadge.setSelected(true);
         aquosNoteBadge.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
         aquosNoteBadge.setPadding(dp(4), 0, dp(2), 0);
         aquosStatus.addView(aquosNoteBadge, new LinearLayout.LayoutParams(0, dp(20), 1));
@@ -2824,9 +2928,9 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
             aquosZlBadge.setTextColor(t.subText);
         }
         aquosZlBadge.setBackground(zb);
-        // Separate live indicator: highlighted only when ZenzLite actually ran
-        // and produced the current candidates (honest flag from Rust).
-        if (zlLive && zlActive) {
+        // Separate live indicator: highlighted while ZenzLite is running (from the
+        // start of the model request) and while its result made the current candidates.
+        if (zlActive && (zlRunning || zlLive)) {
             aquosZlLiveBadge.setVisibility(View.VISIBLE);
             aquosZlLiveBadge.setText("ZL稼働");
             GradientDrawable lb = new GradientDrawable();
@@ -3226,7 +3330,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         label.setIncludeFontPadding(false);
         label.setSingleLine(false);
         label.setEllipsize(null);
-        label.setMaxLines(4);
+        label.setMaxLines(AQUOS_CANDIDATE_MAX_LINES);
         label.setGravity(Gravity.CENTER);
         int textW = Math.max(dp(12), cellW - padH * 2 - (zl ? chipW + dp(2) : 0));
         cell.addView(label, new LinearLayout.LayoutParams(
@@ -3298,14 +3402,15 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         if (o.consumed) applyAquos(o);
     }
 
-    /** IME quick menu: 入力方式 / ZenzLite v2 / 候補の行数 / クリップボード / 設定を開く (5 rows). */
+    /** IME quick menu: 入力方式 / ZenzLite v2 / 候補の行数 / クリップボード / 設定を開く / IMEを閉じる. */
     private String aquosQuickText(int idx) {
         switch (idx) {
             case 0: return "1 入力方式: " + Prefs.aquosKeypadLabel(Prefs.aquosKeypad(this));
             case 1: return "2 ZenzLite v2: " + (zlOn ? "ON" : "OFF");
             case 2: return "3 候補の行数: " + Prefs.aquosCandidateRows(this) + " 行";
             case 3: return "4 クリップボード";
-            default: return "5 設定を開く";
+            case 4: return "5 設定を開く";
+            default: return "6 IMEを閉じる";
         }
     }
 

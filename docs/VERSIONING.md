@@ -88,6 +88,13 @@ v<LiteMajor>.<LiteMinor>.<LitePatch>-sw<UpstreamMajor>.<UpstreamMinor>.<Upstream
 1. `Cargo.toml` の `[workspace.package] version` を上げる（例: `3.0.2`）。
 2. `Cargo.lock` の作業クレートのバージョンを合わせる（`cargo metadata` / `cargo build` で更新）。
 3. `scripts/build-aquos.sh` の既定 `VERSION` / `VERSION_CODE` を更新する。
+   - ビルドは `aapt2 link --replace-version` で `VERSION` / `VERSION_CODE` を
+     `AndroidManifest.xml` の `versionCode` / `versionName` より優先して注入し、
+     ビルド後に `aapt2 dump badging` で一致を検証する（不一致なら失敗）。
+     manifest の値は既定値扱い。`--replace-version` が無いと manifest の値が勝ち、
+     どのリリース APK も 3.0.2-sw2.4.0 のままになる（v3.0.3 で起きた不具合）。
+   - リリース workflow の `version` job が計算した値は `_android.yml` が
+     ビルド後に APK の versionName / versionCode と照合する。
 4. `README.md` のバージョン表と変更履歴、`docs/VERSIONING.md` の表を更新する。
 5. `tools/asset_catalog_test.sh` などバージョン文字列を検査するテストがあれば合わせる。
 6. 検証一式を通し、タグ `v<versionName>` を付けてリリースする（`main` マージ時は `release.yml` が自動採番）。
