@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# Fetches the dictionary and ZenzLite v2 model needed by scripts/build-aquos.sh
-# into data/ and verifies their SHA-256 (see ASSETS.md for the details).
+# Fetches the v3 dictionary and ZenzLite model needed by scripts/build-aquos.sh
+# into data/ and verifies their SHA-256 (see data/assets.json for all profiles).
 #
 # The binaries are not committed to git. By default they live as assets on a
-# GitHub Release of this repository (DTT-JP/sweet-ime-lite, tag `assets-v1`):
-#   d7000_k1024r.dict        -> data/system-aquos.dict   (17,242,768 B)
-#   xsmall-iq4-wte4-p384.swz -> data/zenzlite.swz        (12,787,392 B)
+# GitHub Release of this repository (DTT-JP/sweet-ime-lite, tag `assets-v1`),
+# or on Hugging Face DTT-JP/sweet-ime-lite-assets (optional switchable files
+# for the in-app 「辞書・モデル切替」 screen):
+#   sw02_d7000_k1024r.dict     -> data/system-aquos.dict   (14,175,519 B)  SWDICT02
+#   v3_xsmall-iq4wte-p192.swz  -> data/zenzlite.swz        (12,394,176 B)  xsmall p192
+# Optional profiles downloaded from the settings screen (not fetched here):
+#   sw02_d5500_k1024r.dict (4.8 MB), sw02_d4750_k512.dict (2.2 MB),
+#   v3_sweetzenz-iq4wte-p384.swz (49.4 MB)
 #
 # Usage:
 #   bash scripts/fetch-assets.sh                  # download from GitHub Releases
@@ -71,8 +76,8 @@ sha256_of() {
 
 # dest file name | release asset name | SHA-256 | bytes
 FILES=(
-  "system-aquos.dict|d7000_k1024r.dict|3155feed52073751f7a6767652ed395aab9e456f285c192cc0c287113259f4d0|17242768"
-  "zenzlite.swz|xsmall-iq4-wte4-p384.swz|8a808e3fa59f328238049b4305a53c51ec12f9df64ea307904622b618466ac0a|12787392"
+  "system-aquos.dict|sw02_d7000_k1024r.dict|63db32c52c79bf8781744933cfb388a2f906106d829c675c7a83f1a00b9891ff|14175519"
+  "zenzlite.swz|v3_xsmall-iq4wte-p192.swz|735dbca22ef4f599c6c352a70c41e6aff7462b657847a83b7b40dec572ec201f|12394176"
 )
 if [ "$WITH_FULL" = "1" ]; then
   FILES+=("system.dict|system.dict|3431e97fe8d9575f767ddc1a7888ef3c525a32deaa871d1733c489d87d781e03|86552617")
@@ -143,9 +148,9 @@ for spec in "${FILES[@]}"; do
       rm -f "$target.part"
       echo "ERROR: ダウンロードに失敗しました: $url" >&2
       if [ -n "$BASE_URL" ]; then
-        echo "       ASSETS_BASE_URL ($BASE_URL) に $asset があるか確認してください（ASSETS.md / docs/SECRETS_SETUP.md）。" >&2
+        echo "       ASSETS_BASE_URL ($BASE_URL) に $asset があるか確認してください（data/assets.json）。" >&2
       else
-        echo "       Release '$TAG' に $asset がアップロードされているか確認してください（docs/SECRETS_SETUP.md / ASSETS.md）。" >&2
+        echo "       Release '$TAG' に $asset がアップロードされているか確認してください（data/assets.json）。" >&2
       fi
       exit 1
     fi

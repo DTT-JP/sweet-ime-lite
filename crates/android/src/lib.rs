@@ -54,13 +54,27 @@ pub const SHIFTED: i32 = 0x4000_0000;
 const FIELD: char = '\u{1f}';
 const ITEM: char = '\u{1e}';
 
-static DICT_PATH: OnceLock<PathBuf> = OnceLock::new();
+static DICT_PATH: RwLock<Option<PathBuf>> = RwLock::new(None);
+
+/// Which reranker profile the app chose in the 「辞書・モデル切替」 screen.
+/// Persisted by the Java side (`files/dicts/`, `files/models/`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModelSelection {
+    /// 「モデルなし」: dictionary only, no neural reranking.
+    None,
+    /// A `.swz` model file chosen by the user (bundled or downloaded/imported).
+    File(PathBuf),
+    /// Before Java calls [`switch_assets`]: the bundled `zenzlite.swz` next to
+    /// `files/` (and a full `zenz.swz` when installed), as in v2.
+    Default,
+}
+static MODEL_SELECTION: RwLock<ModelSelection> = RwLock::new(ModelSelection::Default);
 
 /// The app's files directory, where the bundled ZenzLite v2 model is copied.
 static FILES_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 /// Path of the bundled ZenzLite v2 model (`zenzlite.swz`) copied out of the
-/// APK assets.
+/// APK assets (legacy v2 location; v3 keeps models under `files/models/`).
 pub fn zenzlite_path() -> Option<PathBuf> {
     FILES_DIR.get().map(|d| d.join(zenzlite::MODEL_FILE))
 }
@@ -107,9 +121,11 @@ pub enum ActiveReranker {
 
 struct Shared {
     conv: Arc<Converter>,
-    /// The model file we tried to load (`None` when not wanted).
+    /// The dictionary file the converter was built from.
+    dict: PathBuf,
+    /// The full neural model we tried to load (`None` when not wanted).
     zenz: Option<PathBuf>,
-    /// The ZenzLite table we tried to load (`None` when not wanted).
+    /// The ZenzLite-style reranker we tried to load (`None` when not wanted).
     zenzlite: Option<PathBuf>,
     /// Which reranker actually loaded.
     active: ActiveReranker,
@@ -120,15 +136,36 @@ fn wanted_zenz(neural: bool) -> Option<PathBuf> {
     paths::zenz_file().filter(|p| neural && p.is_file())
 }
 
-/// The bundled ZenzLite v2 model: turned on and present, and only when the
-/// full neural model is not installed/turned on (the full model takes
-/// priority). Off when `zenzlite` is turned off in the settings.
-fn wanted_zenzlite(o: &sweet_engine::Options, zenz: Option<&Path>) -> Option<PathBuf> {
-    if zenz.is_some() || !o.neural || !o.zenzlite {
-        return None;
+/// The reranker models to load: `(full zenz.swz, ZenzLite-style .swz)`.
+///
+/// `o.neural` is the master switch. The selected model profile wins:
+/// [`ModelSelection::None`] turns reranking off, [`ModelSelection::File`] loads
+/// that file, and [`ModelSelection::Default`] keeps the v2 rule (full `zenz.swz`
+/// first, then the bundled `zenzlite.swz` when the `zenzlite` option is on).
+fn wanted_models(o: &sweet_engine::Options) -> (Option<PathBuf>, Option<PathBuf>) {
+    if !o.neural {
+        return (None, None);
     }
-    let p = FILES_DIR.get()?.join(zenzlite::MODEL_FILE);
-    p.is_file().then_some(p)
+    let sel = MODEL_SELECTION
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    match sel {
+        ModelSelection::None => (None, None),
+        ModelSelection::File(p) => (None, p.is_file().then_some(p)),
+        ModelSelection::Default => {
+            if let Some(z) = wanted_zenz(true) {
+                return (Some(z), None);
+            }
+            if !o.zenzlite {
+                return (None, None);
+            }
+            let Some(p) = FILES_DIR.get().map(|d| d.join(zenzlite::MODEL_FILE)) else {
+                return (None, None);
+            };
+            (None, p.is_file().then_some(p))
+        }
+    }
 }
 
 fn build(
@@ -186,14 +223,17 @@ pub fn refresh_converter() {
 }
 
 fn refresh_converter_with_options() -> Option<sweet_engine::Options> {
-    let dict = DICT_PATH.get()?;
+    let dict = DICT_PATH
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()?;
     paths::apply_romaji_table();
     let o = paths::load_options();
-    let zenz = wanted_zenz(o.neural);
-    let zenzlite = wanted_zenzlite(&o, zenz.as_deref());
+    let (zenz, zenzlite) = wanted_models(&o);
     {
         let slot = CONV.read().unwrap_or_else(|e| e.into_inner());
         if let Some(s) = slot.as_ref()
+            && s.dict == dict
             && s.zenz == zenz
             && s.zenzlite == zenzlite
         {
@@ -203,17 +243,140 @@ fn refresh_converter_with_options() -> Option<sweet_engine::Options> {
     }
     // Build outside CONV.write() so heavy model loading does not block readers.
     // A model that fails to load leaves the dictionary-only converter.
-    let built = build(dict, zenz.as_deref(), zenzlite.as_deref());
+    let built = build(&dict, zenz.as_deref(), zenzlite.as_deref());
     if let Some((conv, active)) = built {
         let mut slot = CONV.write().unwrap_or_else(|e| e.into_inner());
         *slot = Some(Shared {
             conv: Arc::new(conv),
+            dict,
             zenz,
             zenzlite,
             active,
         });
     }
     Some(o)
+}
+
+/// Runtime 「辞書・モデル切替」: loads `dict` (SWDICT01 or SWDICT02) and, when
+/// `model` is `Some`, loads that `.swz` file as the ZenzLite-style reranker.
+/// `model = None` turns neural reranking off (dictionary only).
+///
+/// The new converter is built before it replaces the current one, so a broken
+/// dictionary keeps the previous state untouched (`ERROR`). A model that fails
+/// to load still activates the dictionary without a reranker and reports
+/// `FALLBACK`, so the keyboard never ends up unusable.
+///
+/// Returns U+001F-separated fields:
+/// `OK|FALLBACK|ERROR`, dict path, model path (`""` when none), `zl|none`,
+/// message (Japanese, `""` on success).
+pub fn switch_assets(dict: &Path, model: Option<&Path>) -> String {
+    use std::fmt::Write as _;
+    let name = |p: &Path| {
+        p.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| p.display().to_string())
+    };
+    if !dict.is_file() {
+        return format!(
+            "ERROR{FIELD}{FIELD}{FIELD}{FIELD}辞書ファイルが見つかりません: {}",
+            name(dict)
+        );
+    }
+    let Some(mut conv) = Dictionary::open(dict).ok().map(Converter::new) else {
+        return format!(
+            "ERROR{FIELD}{FIELD}{FIELD}{FIELD}辞書を読み込めません: {}",
+            name(dict)
+        );
+    };
+    conv = paths::with_user_data(conv);
+    let mut active = ActiveReranker::None;
+    let mut model_used: Option<PathBuf> = None;
+    let mut fallback = String::new();
+    if let Some(m) = model {
+        if !m.is_file() {
+            fallback = format!(
+                "モデルファイルが見つかりません（{}）。辞書のみで続けます",
+                name(m)
+            );
+        } else {
+            match zenzlite::load(m) {
+                Ok(reranker) => {
+                    conv = conv.with_reranker(Box::new(reranker));
+                    active = ActiveReranker::ZenzLite;
+                    model_used = Some(m.to_path_buf());
+                }
+                Err(e) => {
+                    fallback = format!(
+                        "モデルを読み込めません（{}）。辞書のみで続けます",
+                        e
+                    );
+                }
+            }
+        }
+    }
+    let o = paths::load_options();
+    conv.apply_options(&o);
+    *DICT_PATH.write().unwrap_or_else(|e| e.into_inner()) = Some(dict.to_path_buf());
+    *MODEL_SELECTION.write().unwrap_or_else(|e| e.into_inner()) = match &model_used {
+        Some(p) => ModelSelection::File(p.clone()),
+        None => ModelSelection::None,
+    };
+    *CONV.write().unwrap_or_else(|e| e.into_inner()) = Some(Shared {
+        conv: Arc::new(conv),
+        dict: dict.to_path_buf(),
+        zenz: None,
+        zenzlite: model_used.clone(),
+        active,
+    });
+    let status = if fallback.is_empty() { "OK" } else { "FALLBACK" };
+    let model_field = model_used
+        .as_deref()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let active_field = if active == ActiveReranker::None {
+        "none"
+    } else {
+        "zl"
+    };
+    let mut out = String::new();
+    let _ = write!(
+        out,
+        "{status}{FIELD}{}{FIELD}{model_field}{FIELD}{active_field}{FIELD}{fallback}",
+        dict.display()
+    );
+    out
+}
+
+/// The active asset state for the settings screen, U+001F-separated:
+/// dict path, model path (`""` when no reranker), `zl|none`, neural (`1|0`),
+/// zenzlite option (`1|0`).
+pub fn assets_info() -> String {
+    let dict = DICT_PATH
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let (active, model) = CONV
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|s| (s.active, s.zenzlite.clone()))
+        .unwrap_or((ActiveReranker::None, None));
+    let o = paths::load_options();
+    let active_field = if active == ActiveReranker::None {
+        "none"
+    } else {
+        "zl"
+    };
+    format!(
+        "{dict}{FIELD}{}{FIELD}{active_field}{FIELD}{}{FIELD}{}",
+        model
+            .map(|p| p.display().to_string())
+            .unwrap_or_default(),
+        u8::from(o.neural),
+        u8::from(o.zenzlite),
+    )
 }
 
 /// Converts `hf_dir` (config.json, model.safetensors, vocab.json,
@@ -280,13 +443,16 @@ pub fn init(dict: PathBuf, files_dir: &str) -> bool {
         .thread_name(|i| format!("sweet-zenz-{i}"))
         .build_global();
     let _ = FILES_DIR.get_or_init(|| PathBuf::from(files_dir));
-    let _ = DICT_PATH.get_or_init(|| {
-        let base = Path::new(files_dir).join("sweet-ime");
-        paths::set_config_dir_override(base.clone());
-        paths::set_data_dir_override(base);
-        paths::set_cache_dir_override(Path::new(files_dir).join("cache").join("sweet-ime"));
-        dict
-    });
+    {
+        let mut slot = DICT_PATH.write().unwrap_or_else(|e| e.into_inner());
+        if slot.is_none() {
+            let base = Path::new(files_dir).join("sweet-ime");
+            paths::set_config_dir_override(base.clone());
+            paths::set_data_dir_override(base);
+            paths::set_cache_dir_override(Path::new(files_dir).join("cache").join("sweet-ime"));
+            *slot = Some(dict);
+        }
+    }
     converter().is_some()
 }
 
@@ -1203,5 +1369,78 @@ mod tests {
         assert!(ctx.commit_refined_live(&preview, &left, "公演").is_none());
         let snapshot = ctx.commit_refined_live(&reading, &left, "公演").unwrap();
         assert_eq!(snapshot.split(FIELD).next(), Some("公演"));
+    }
+
+    /// v3 assets: the bundled SWDICT02 dictionary (`data/system-aquos.dict`) and
+    /// the p192 xsmall model (`data/zenzlite.swz`) load, and runtime
+    /// dictionary/model switching (`switch_assets`) turns the reranker on and
+    /// off safely. Skipped when the full upstream `data/system.dict` is present
+    /// (those older lib tests share the global converter state).
+    #[test]
+    fn switch_assets_swdict02_and_model_profiles() {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let dict = data.join("system-aquos.dict");
+        let model = data.join("zenzlite.swz");
+        if !dict.is_file() || !model.is_file() || data.join("system.dict").exists() {
+            eprintln!("skipping: v3 assets not present (or full-dict test env)");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("sweet-android-assets-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(init(dict.clone(), dir.to_str().unwrap()));
+
+        // Dictionary + bundled p192 model.
+        let status = switch_assets(&dict, Some(&model));
+        let f: Vec<&str> = status.split(FIELD).collect();
+        assert_eq!(f[0], "OK", "{status}");
+        assert_eq!(f[3], "zl", "{status}");
+        assert!(zenzlite_active());
+        let c = converter().unwrap();
+        assert!(c.has_reranker());
+        assert_eq!(c.convert_best("かみ", &[], "紙を")[0].surface(), "紙");
+        assert_eq!(c.convert_best("でんしゃ", &[], "満員の")[0].surface(), "電車");
+
+        // 「モデルなし」: reranker off, dictionary still converts.
+        let status = switch_assets(&dict, None);
+        let f: Vec<&str> = status.split(FIELD).collect();
+        assert_eq!(f[0], "OK", "{status}");
+        assert_eq!(f[3], "none", "{status}");
+        assert_eq!(f[2], "", "{status}");
+        assert!(!zenzlite_active());
+        let c = converter().unwrap();
+        assert!(!c.has_reranker());
+        assert!(!c.convert_best("おはよう", &[], "")[0].surface().is_empty());
+
+        // A missing model falls back to dictionary-only and says so.
+        let missing = dir.join("no-such-model.swz");
+        let status = switch_assets(&dict, Some(&missing));
+        let f: Vec<&str> = status.split(FIELD).collect();
+        assert_eq!(f[0], "FALLBACK", "{status}");
+        assert_eq!(f[3], "none", "{status}");
+        assert!(!f[4].is_empty(), "fallback message missing: {status}");
+        assert!(!zenzlite_active());
+        assert!(converter().is_some());
+
+        // A broken dictionary keeps the previous (working) converter.
+        let bad_dict = dir.join("not-a-dict.dict");
+        std::fs::write(&bad_dict, b"SWDICT02 broken").unwrap();
+        let status = switch_assets(&bad_dict, Some(&model));
+        assert_eq!(status.split(FIELD).next(), Some("ERROR"), "{status}");
+        let c = converter().unwrap();
+        assert!(!c.convert_best("かみ", &[], "紙を")[0].surface().is_empty());
+        let missing_dict = dir.join("missing.dict");
+        let status = switch_assets(&missing_dict, None);
+        assert_eq!(status.split(FIELD).next(), Some("ERROR"), "{status}");
+
+        // Back to the default: model on again.
+        let status = switch_assets(&dict, Some(&model));
+        assert_eq!(status.split(FIELD).next(), Some("OK"), "{status}");
+        assert!(zenzlite_active());
+        let info = assets_info();
+        let fields: Vec<&str> = info.split(FIELD).collect();
+        assert_eq!(fields.len(), 5);
+        assert_eq!(fields[2], "zl");
+        assert!(fields[1].ends_with("zenzlite.swz"), "{info}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

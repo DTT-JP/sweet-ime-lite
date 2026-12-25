@@ -71,6 +71,9 @@ public final class SettingsActivity extends Activity {
     private static final String UPDATE = "update";
     private static final String ABOUT = "about";
     private static final String LICENSE = "license";
+    private static final String ASSETS = "assets";
+    private static final int REQ_IMPORT_DICT = 4101;
+    private static final int REQ_IMPORT_MODEL = 4102;
 
     private static final String PREF_DIAG_LAST = "diag_last_key_settings";
     private static final String PREF_DIAG_SOFTKEY = "diag_softkey_settings";
@@ -136,6 +139,10 @@ public final class SettingsActivity extends Activity {
     private Row updateActionRow;
     private Row updateSkipRow;
     private TextView aboutDiag;
+    /** 辞書・モデル切替 page: status/note line, last message and in-flight guard. */
+    private TextView assetStatus;
+    private String assetMessage = "";
+    private volatile boolean assetBusy;
 
     private static final UpdateController updates = new UpdateController();
     private final Runnable updateListener = () -> {
@@ -659,6 +666,7 @@ public final class SettingsActivity extends Activity {
             case UPDATE:
             case ABOUT:
             case LICENSE:
+            case ASSETS:
                 return p;
             default:
                 // Includes legacy "aquos" / removed old pages.
@@ -679,6 +687,7 @@ public final class SettingsActivity extends Activity {
         updateActionRow = null;
         updateSkipRow = null;
         aboutDiag = null;
+        assetStatus = null;
         rows.clear();
         refreshers.clear();
         clearOtherConfirm(null);
@@ -706,6 +715,9 @@ public final class SettingsActivity extends Activity {
                 break;
             case LICENSE:
                 licensePage();
+                break;
+            case ASSETS:
+                assetsPage();
                 break;
             default:
                 page = MAIN;
@@ -743,6 +755,7 @@ public final class SettingsActivity extends Activity {
             case UPDATE: return "アップデート確認";
             case ABOUT: return "このアプリについて・診断";
             case LICENSE: return "SudachiDict ライセンス";
+            case ASSETS: return "辞書・モデル切替";
             default: return "ケータイ設定";
         }
     }
@@ -1090,8 +1103,9 @@ public final class SettingsActivity extends Activity {
                 () -> Prefs.aquosKeypad(this),
                 i -> Prefs.keyboard(this).edit().putInt(Prefs.AQUOS_KEYPAD, i).apply());
 
-        // [2] ZenzLite v2 ON / OFF
-        engineToggleRow(1, "ZenzLite v2", "zenzlite");
+        // [2] 辞書・モデル切替（ZenzLite v2 の標準／高精度／なし）
+        Row assets = actionRow(1, "辞書・モデル切替", null, () -> openPage(ASSETS));
+        refreshers.add(() -> assets.value.setText(assetSummary()));
 
         // [3] 候補の行数: 2 / 3 / 4 行
         cycleRow(2, "候補の行数",
@@ -1147,6 +1161,270 @@ public final class SettingsActivity extends Activity {
         } catch (RuntimeException e) {
             Toast.makeText(this, "入力方法の設定画面を開けませんでした", Toast.LENGTH_SHORT).show();
         }
+    }
+
+    // ---- [2] 辞書・モデル切替 (v3: SWDICT02 dictionaries + ZenzLite v2 models) ----
+
+    private String assetLabel(String id) {
+        AssetCatalog.Profile p = AssetCatalog.byId(id);
+        if (p != null) return p.shortLabel();
+        String n = AssetCatalog.importedName(id);
+        return n != null ? n : id;
+    }
+
+    /** Value of the main-page [2] row: dictionary / model short labels. */
+    private String assetSummary() {
+        return assetLabel(AssetStore.activeDictId(this)) + " / "
+                + assetLabel(AssetStore.activeModelId(this));
+    }
+
+    private String assetSummaryLine() {
+        return "現在: 辞書 " + assetLabel(AssetStore.activeDictId(this))
+                + " ／ モデル " + assetLabel(AssetStore.activeModelId(this))
+                + "（選択はすぐ反映・次回起動にも引継ぎ）";
+    }
+
+    private boolean assetFileReady(String id) {
+        if (AssetCatalog.MODEL_NONE_ID.equals(id)) return true;
+        AssetCatalog.Profile p = AssetCatalog.byId(id);
+        if (p != null) return AssetStore.isAvailable(this, p);
+        return AssetStore.resolveDict(this, id) != null
+                || AssetStore.resolveModel(this, id) != null;
+    }
+
+    private String assetRowValue(String kind, String id) {
+        String active = AssetCatalog.KIND_DICT.equals(kind)
+                ? AssetStore.activeDictId(this) : AssetStore.activeModelId(this);
+        if (id.equals(active)) return "使用中";
+        if (AssetCatalog.MODEL_NONE_ID.equals(id)) return "なし";
+        return assetFileReady(id) ? "取得済" : "未取得";
+    }
+
+    private void setAssetStatus(String s) {
+        assetMessage = s == null ? "" : s;
+        if (assetStatus != null) assetStatus.setText(assetMessage);
+    }
+
+    private void reloadAssetsPage() {
+        if (!page.equals(ASSETS)) return;
+        pendingFocus = focusIndex;
+        show(ASSETS);
+    }
+
+    /** 「辞書・モデル切替」 PAGE: same look as the 12-key menu pages. */
+    private void assetsPage() {
+        String initial = (assetMessage == null || assetMessage.isEmpty())
+                ? assetSummaryLine() : assetMessage;
+        assetStatus = addNote(initial);
+        assetStatus.setTextColor(C_ROW_VALUE);
+
+        addHeading("辞書（SWDICT02）");
+        for (AssetCatalog.Profile p : AssetCatalog.ofKind(AssetCatalog.KIND_DICT)) {
+            addAssetRow(AssetCatalog.KIND_DICT, p.id, p.labelWithDetail(),
+                    () -> onAssetRowClick(p));
+        }
+        for (java.io.File f : AssetStore.listImported(this, AssetCatalog.KIND_DICT)) {
+            final String id = AssetCatalog.importedId(f.getName());
+            addAssetRow(AssetCatalog.KIND_DICT, id, f.getName(),
+                    () -> onImportedRowClick(AssetCatalog.KIND_DICT, id));
+        }
+        actionRow(-1, "辞書を端末から読み込み", "選択", () -> pickAssetFile(REQ_IMPORT_DICT));
+
+        addHeading("モデル（ZenzLite v2 文脈補正）");
+        for (AssetCatalog.Profile p : AssetCatalog.ofKind(AssetCatalog.KIND_MODEL)) {
+            addAssetRow(AssetCatalog.KIND_MODEL, p.id, p.labelWithDetail(),
+                    () -> onAssetRowClick(p));
+        }
+        for (java.io.File f : AssetStore.listImported(this, AssetCatalog.KIND_MODEL)) {
+            final String id = AssetCatalog.importedId(f.getName());
+            addAssetRow(AssetCatalog.KIND_MODEL, id, f.getName(),
+                    () -> onImportedRowClick(AssetCatalog.KIND_MODEL, id));
+        }
+        actionRow(-1, "モデルを端末から読み込み", "選択", () -> pickAssetFile(REQ_IMPORT_MODEL));
+
+        addNote("「未取得」の行を押すと Hugging Face（DTT-JP/sweet-ime-lite-assets）から取得して SHA-256 を確かめます。オフラインのときは理由を表示します。");
+
+        ArrayList<String[]> deletable = new ArrayList<>();
+        for (AssetCatalog.Profile p : AssetCatalog.PROFILES) {
+            if (p.isNone() || p.bundled) continue;
+            if (assetFileReady(p.id)) deletable.add(new String[] {p.kind, p.id, p.title});
+        }
+        for (String kind : new String[] {AssetCatalog.KIND_DICT, AssetCatalog.KIND_MODEL}) {
+            for (java.io.File f : AssetStore.listImported(this, kind)) {
+                deletable.add(new String[] {kind, AssetCatalog.importedId(f.getName()), f.getName()});
+            }
+        }
+        if (!deletable.isEmpty()) {
+            addHeading("取得したファイルの削除");
+            for (String[] d : deletable) {
+                final String kind = d[0];
+                final String id = d[1];
+                final String title = d[2];
+                twoStepRow(-1, "削除: " + title, "削除する", () -> deleteAssetFile(kind, id));
+            }
+        }
+    }
+
+    private void addAssetRow(String kind, String id, String title, Runnable click) {
+        Row row = newRow(-1, title, () -> assetRowValue(kind, id), click, null);
+        refreshers.add(() -> row.value.setText(assetRowValue(kind, id)));
+    }
+
+    private void onAssetRowClick(AssetCatalog.Profile p) {
+        if (assetBusy) {
+            Toast.makeText(this, "処理中です…しばらくお待ちください", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (p.isNone()) {
+            applyAssetSelection(AssetStore.activeDictId(this), AssetCatalog.MODEL_NONE_ID);
+            return;
+        }
+        if (!AssetStore.isAvailable(this, p)) {
+            downloadAssetProfile(p);
+            return;
+        }
+        String dictId = p.isDict() ? p.id : AssetStore.activeDictId(this);
+        String modelId = p.isDict() ? AssetStore.activeModelId(this) : p.id;
+        applyAssetSelection(dictId, modelId);
+    }
+
+    private void onImportedRowClick(String kind, String id) {
+        if (assetBusy) {
+            Toast.makeText(this, "処理中です…しばらくお待ちください", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String dictId = AssetCatalog.KIND_DICT.equals(kind) ? id : AssetStore.activeDictId(this);
+        String modelId = AssetCatalog.KIND_DICT.equals(kind) ? AssetStore.activeModelId(this) : id;
+        applyAssetSelection(dictId, modelId);
+    }
+
+    private void applyAssetSelection(String dictId, String modelId) {
+        if (assetBusy) return;
+        assetBusy = true;
+        setAssetStatus("切替中…しばらくお待ちください");
+        new Thread(() -> {
+            final String err = AssetStore.applySelection(getApplicationContext(), dictId, modelId);
+            main.post(() -> {
+                assetBusy = false;
+                if (err == null || err.isEmpty()) {
+                    assetMessage = "切替ました: 辞書 " + assetLabel(AssetStore.activeDictId(this))
+                            + " ／ モデル " + assetLabel(AssetStore.activeModelId(this));
+                    Toast.makeText(this, "辞書・モデルを切り替えました", Toast.LENGTH_SHORT).show();
+                } else {
+                    assetMessage = "切替できませんでした: " + err;
+                    Toast.makeText(this, err, Toast.LENGTH_LONG).show();
+                }
+                if (page.equals(ASSETS)) {
+                    reloadAssetsPage();
+                } else {
+                    refreshAll();
+                }
+            });
+        }, "sweet-assets-switch").start();
+    }
+
+    private void downloadAssetProfile(AssetCatalog.Profile p) {
+        if (assetBusy) return;
+        assetBusy = true;
+        setAssetStatus(p.title + " を取得中…");
+        new Thread(() -> {
+            final String err = AssetStore.downloadProfile(getApplicationContext(), p,
+                    (percent, line) -> main.post(() -> setAssetStatus(p.title + ": " + line)));
+            main.post(() -> {
+                assetBusy = false;
+                if (err != null) {
+                    setAssetStatus("取得できませんでした: " + err);
+                    Toast.makeText(this, err, Toast.LENGTH_LONG).show();
+                    reloadAssetsPage();
+                    return;
+                }
+                setAssetStatus(p.title + " を取得しました。切り替えます…");
+                String dictId = p.isDict() ? p.id : AssetStore.activeDictId(this);
+                String modelId = p.isDict() ? AssetStore.activeModelId(this) : p.id;
+                applyAssetSelection(dictId, modelId);
+            });
+        }, "sweet-assets-download").start();
+    }
+
+    private void deleteAssetFile(String kind, String id) {
+        if (assetBusy) return;
+        assetBusy = true;
+        setAssetStatus("削除中…");
+        new Thread(() -> {
+            final String err = AssetStore.deleteOptional(getApplicationContext(), kind, id);
+            main.post(() -> {
+                assetBusy = false;
+                if (err != null && !err.isEmpty()) {
+                    setAssetStatus("削除できませんでした: " + err);
+                    Toast.makeText(this, err, Toast.LENGTH_LONG).show();
+                } else {
+                    setAssetStatus("削除しました");
+                    Toast.makeText(this, "削除しました", Toast.LENGTH_SHORT).show();
+                }
+                reloadAssetsPage();
+            });
+        }, "sweet-assets-delete").start();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void pickAssetFile(int req) {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            startActivityForResult(i, req);
+        } catch (RuntimeException e) {
+            Toast.makeText(this, "ファイル選択画面を開けませんでした", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_IMPORT_DICT && requestCode != REQ_IMPORT_MODEL) return;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        final String kind = requestCode == REQ_IMPORT_DICT
+                ? AssetCatalog.KIND_DICT : AssetCatalog.KIND_MODEL;
+        final android.net.Uri uri = data.getData();
+        final String display = assetDisplayName(uri);
+        if (assetBusy) return;
+        assetBusy = true;
+        setAssetStatus("読み込み中… " + display);
+        new Thread(() -> {
+            final AssetStore.ImportResult r = AssetStore.importUri(
+                    getApplicationContext(), kind, getContentResolver(), uri, display);
+            main.post(() -> {
+                assetBusy = false;
+                if (r.error != null) {
+                    setAssetStatus("読み込めませんでした: " + r.error);
+                    Toast.makeText(this, r.error, Toast.LENGTH_LONG).show();
+                    reloadAssetsPage();
+                    return;
+                }
+                setAssetStatus("端末から読み込みました。切り替えます…");
+                String dictId = AssetCatalog.KIND_DICT.equals(kind)
+                        ? r.id : AssetStore.activeDictId(this);
+                String modelId = AssetCatalog.KIND_DICT.equals(kind)
+                        ? AssetStore.activeModelId(this) : r.id;
+                applyAssetSelection(dictId, modelId);
+            });
+        }, "sweet-assets-import").start();
+    }
+
+    private String assetDisplayName(android.net.Uri uri) {
+        try (android.database.Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) {
+                    String n = c.getString(idx);
+                    if (n != null && !n.isEmpty()) return n;
+                }
+            }
+        } catch (RuntimeException ignored) {
+        }
+        String last = uri.getLastPathSegment();
+        return last == null ? "imported" : last;
     }
 
     private void showKeyboardPicker() {

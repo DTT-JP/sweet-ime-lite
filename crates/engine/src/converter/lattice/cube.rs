@@ -239,7 +239,7 @@ impl Converter {
                     let mut best = i32::MAX;
                     if let Some(row) = self.dict.connection_row_le(rid) {
                         for &(lid, tail) in &cs.bwd_succ_lid {
-                            let c = tail.saturating_add(i32::from(row[lid as usize]));
+                            let c = tail.saturating_add(row.get(lid as usize));
                             if c < best {
                                 best = c;
                             }
