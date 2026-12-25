@@ -54,6 +54,11 @@ pub const SHIFTED: i32 = 0x4000_0000;
 const FIELD: char = '\u{1f}';
 const ITEM: char = '\u{1e}';
 
+/// Prefix predictions shown while composing on the AQUOS flip-phone panel
+/// (learning history > user dictionary > system dictionary, deduplicated).
+const AQUOS_SUGGESTION_LIMIT: usize = 12;
+
+
 static DICT_PATH: RwLock<Option<PathBuf>> = RwLock::new(None);
 
 /// Which reranker profile the app chose in the 「辞書・モデル切替」 screen.
@@ -500,6 +505,7 @@ impl Context {
     pub fn new() -> Self {
         let mut session = Session::new();
         session.options = paths::load_options();
+        session.suggestion_limit = AQUOS_SUGGESTION_LIMIT;
         Self {
             session,
             typed: Vec::new(),
@@ -751,6 +757,7 @@ impl Context {
     /// Reads the settings file again (the settings screen wrote it).
     pub fn reload_options(&mut self) {
         self.session.options = refresh_converter_with_options().unwrap_or_else(paths::load_options);
+        self.session.suggestion_limit = AQUOS_SUGGESTION_LIMIT;
         self.set_private(self.private_field);
     }
 
@@ -809,19 +816,31 @@ impl Context {
         Some(self.snapshot())
     }
 
+    /// Whether `auto_low_load` is currently switching live refinement off for
+    /// this context while a reranker is active (system under high CPU/memory
+    /// load). Exposed to the app's ZL diagnostics so a paused ZL is visible.
+    pub fn live_low_load_blocked(&self) -> bool {
+        converter().is_some_and(|c| c.has_reranker()) && self.session.live_blocked_by_low_load()
+    }
+
     /// Shows the refined live conversion if the reading is still the one
-    /// typed; `None` when nothing changed.
+    /// typed. Returns a snapshot whenever the reranker's result now belongs to
+    /// the current live conversion, even when the surface text is unchanged,
+    /// so the UI's ZL稼働 badge can honestly turn on. `None` for a stale
+    /// reading or when live refinement is unavailable.
     pub fn apply_live(&mut self, reading: &str, surface: &str) -> Option<String> {
         // The reranker ran for this reading: remember its surface while the
         // live conversion is still about this reading (reported honestly as
         // the ZL-live flag in snapshot).
         let current = self.session.live_request().is_some_and(|(r, _)| r == reading);
-        let changed = self.session.apply_live(reading, surface);
+        self.session.apply_live(reading, surface);
         if current {
             self.zl_reading = Some(reading.to_owned());
             self.zl_surface = Some(surface.to_owned());
+            Some(self.snapshot())
+        } else {
+            None
         }
-        changed.then(|| self.snapshot())
     }
 
     /// Whether a conversion is shown (Space picks the next candidate).
@@ -991,6 +1010,16 @@ mod tests {
         context.set_private(true);
         assert!(context.cloud_reading().is_none());
         assert!(context.apply_cloud("かおう", "(^^)").is_none());
+    }
+
+    /// The AQUOS Context raises the composing suggestion cap to 12 so
+    /// prefix predictions fill the flip-phone candidate strip (desktop 5).
+    #[test]
+    fn aquos_context_uses_twelve_suggestions() {
+        let c = Context::new();
+        assert_eq!(c.session.suggestion_limit, AQUOS_SUGGESTION_LIMIT);
+        assert_eq!(AQUOS_SUGGESTION_LIMIT, 12);
+        assert_eq!(sweet_engine::DEFAULT_SUGGESTION_LIMIT, 5);
     }
 
     #[test]

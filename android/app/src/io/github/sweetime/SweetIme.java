@@ -134,6 +134,8 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     /** ZenzLite actually refined the current live conversion / candidate list. */
     private boolean zlLive;
     private String zlSurface = "";
+    /** The preedit text of the last applied snapshot (to tell changed/unchanged). */
+    private String lastPreedit = "";
     private LinearLayout aquosGrid;
     /** The compact flip-phone panel (status + candidates + soft-key guide). */
     private LinearLayout aquosPanel;
@@ -310,12 +312,12 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     private Handler refiner;
     private LiveJob liveJob;
     private LiveJob pendingEnter;
-    private final Runnable enterTimeout = () -> finishEnter(pendingEnter, null);
-
-    // Debounce previews to limit load during continuous typing. Enter starts
-    // the matching job immediately but only waits briefly for its result.
-    private static final long LIVE_DELAY_MS = 250;
-    private static final long ENTER_WAIT_MS = 500;
+    /** Set by the enter timeout runnable so finishEnter can count a timeout vs a cancel. */
+    private boolean enterTimedOut;
+    private final Runnable enterTimeout = () -> {
+        enterTimedOut = true;
+        finishEnter(pendingEnter, null);
+    };
 
     private final class LiveJob implements Runnable {
         final String request;
@@ -325,6 +327,8 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
                 new java.util.concurrent.atomic.AtomicBoolean();
         boolean finished;
         String surface;
+        /** Measured Native.refine() latency of this job, in ms. */
+        long elapsedMs;
 
         LiveJob(String request) {
             this.request = request;
@@ -341,15 +345,25 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         @Override
         public void run() {
             if (!started.compareAndSet(false, true)) return;
+            long t0 = android.os.SystemClock.elapsedRealtime();
             String surface = Native.refine(reading, left);
+            elapsedMs = android.os.SystemClock.elapsedRealtime() - t0;
             main.post(() -> onRefined(this, surface));
         }
+    }
+
+    /** Logs the ZL summary under tag SweetIME only when ZlDiagnostics asks (non-spammy). */
+    private void logZl(boolean shouldLog) {
+        if (shouldLog) Log.i(TAG, ZlDiagnostics.summary());
     }
 
     private void cancelLive() {
         if (liveJob != null && refiner != null) refiner.removeCallbacks(liveJob);
         // A newer reading replaces the running job: stop the model early.
-        if (liveJob != null && liveJob.started.get() && !liveJob.finished) Native.cancelRefine();
+        if (liveJob != null && liveJob.started.get() && !liveJob.finished) {
+            Native.cancelRefine();
+            logZl(ZlDiagnostics.record("cancel"));
+        }
         liveJob = null;
         pendingEnter = null;
         main.removeCallbacks(enterTimeout);
@@ -373,8 +387,13 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         }
         if (request == null) {
             cancelLive();
+            // auto_low_load can pause live refinement: count and expose it
+            // instead of letting the chosen ZL model look silently dead.
+            if (composing && ctx != 0 && Native.liveLowLoadBlocked(ctx)) {
+                logZl(ZlDiagnostics.record("low_load_skip"));
+            }
         } else if (liveJob == null || !liveJob.request.equals(request)) {
-            refiner.postDelayed(jobFor(request), LIVE_DELAY_MS);
+            refiner.postDelayed(jobFor(request), ZlDiagnostics.LIVE_DELAY_MS);
         }
     }
 
@@ -385,8 +404,19 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         if (job == pendingEnter) {
             finishEnter(job, surface);
         } else if (surface != null && job.request.equals(Native.liveRequest(ctx))) {
+            // apply_live now returns a snapshot even when the surface text is
+            // unchanged, so the ZL稼働 badge can turn on whenever ZL really ran.
             String snapshot = Native.applyLive(ctx, job.reading, surface);
-            if (snapshot != null) apply(snapshot);
+            boolean changed = false;
+            if (snapshot != null) {
+                changed = !Native.State.parse(snapshot).preedit.equals(lastPreedit);
+                apply(snapshot);
+            }
+            logZl(ZlDiagnostics.recordDone(job.elapsedMs, changed));
+        } else if (surface == null) {
+            logZl(ZlDiagnostics.record("cancel"));
+        } else {
+            logZl(ZlDiagnostics.recordDone(job.elapsedMs, false));
         }
     }
 
@@ -405,11 +435,15 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         pendingEnter = job;
         refiner.removeCallbacks(job);
         refiner.post(job);
-        main.postDelayed(enterTimeout, ENTER_WAIT_MS);
+        // Adaptive: 900 ms base, padded from the last refine() latency,
+        // clamped to [500, 1500] ms for the slow ARMv7 CPU.
+        main.postDelayed(enterTimeout, ZlDiagnostics.enterWaitMs());
         return true;
     }
 
     private void finishEnter(LiveJob job, String surface) {
+        boolean timedOut = enterTimedOut;
+        enterTimedOut = false;
         if (job == null || job != pendingEnter) return;
         pendingEnter = null;
         main.removeCallbacks(enterTimeout);
@@ -418,6 +452,13 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         if (current != null && !job.request.equals(current)) return;
         String snapshot = surface != null && current != null
                 ? Native.commitRefinedLive(ctx, job.reading, job.left, surface) : null;
+        if (surface != null) {
+            logZl(ZlDiagnostics.recordDone(job.elapsedMs, snapshot != null));
+        } else if (timedOut) {
+            logZl(ZlDiagnostics.record("timeout"));
+        } else {
+            logZl(ZlDiagnostics.record("cancel"));
+        }
         if (snapshot == null) snapshot = Native.key(ctx, Native.KEY_ENTER);
         if (snapshot != null) apply(snapshot);
     }
@@ -1783,9 +1824,13 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     }
 
     /**
-     * `*`: cycles the pending character; when nothing is pending (e.g. after
-     * the auto-commit timeout fixed は) it cycles the last character before
-     * the cursor instead: は → ば → ぱ → は.
+     * `*`: cycles the pending character; when nothing is pending, cycles the
+     * last convertible character before the cursor (は → ば → ぱ → は,
+     * つ → っ → づ → つ).
+     *
+     * S-Shoin measured rules (2026-12-25):
+     * - ケータイ入力 and no convertible target: 改行 (Enter).
+     * - ポケベル入力 and no convertible target: nothing.
      */
     private boolean aquosStarKey() {
         if (aquos == 0) return false;
@@ -1794,34 +1839,31 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         if (snap == null) return false;
         Native.Aquos o = Native.Aquos.parse(snap);
         if (!o.consumed) return false;
-        if (!"noop".equals(o.action)) {
+        if ("enter".equals(o.action)) {
+            // ケータイ入力: idle `*` is 改行, unless a committed character before
+            // the cursor can still be variant-cycled (committed-before-cursor).
+            if (aquosCycleLastVariant(true, false)) return true;
             applyAquos(o);
             return true;
         }
-        // `noop` with nothing pending is the post-timeout variant fallback.
-        // While a pager first digit is waiting (pending "1…") the key is just
-        // swallowed: never cycle the committed text before the cursor then.
-        if (o.pending.isEmpty()) aquosCycleLastVariant(true, false);
+        if ("noop".equals(o.action)) {
+            // ポケベル入力: leading `*` does nothing; after a commit it still
+            // cycles a convertible character before the cursor. While a pager
+            // first digit is waiting (pending "1…") it is just swallowed.
+            if (o.pending.isEmpty()) aquosCycleLastVariant(true, false);
+            return true;
+        }
+        applyAquos(o);
         return true;
     }
 
     /**
-     * `#`: reverse-cycles the pending character; with nothing pending it
-     * unwinds a fixed voiced / semi-voiced / small variant (ば → は), and
-     * otherwise types the punctuation / space helper as before.
+     * `#`: ケータイ入力 is the S-Shoin punctuation loop (`#` → 、, `##` → 。,
+     * `###` → ？, `####` → ！, `#####` → ・, `######` → 　, then loops).
+     * ポケベル入力: `#` does nothing. Never changes modes.
      */
     private boolean aquosPoundKey() {
         if (aquos == 0) return false;
-        // With nothing pending, `#` unwinds a fixed voiced / semi-voiced /
-        // small variant (ば → は) or types the punctuation / space helper as
-        // before. The variant cycle must be decided BEFORE sending the key:
-        // in direct modes `#` leaves a pending punctuation preview in the
-        // state machine, and returning early after that would leave a stray
-        // punctuation pending that the next key would commit ("は#a" → "は a").
-        if (aquosPending.isEmpty() && aquosPreview.isEmpty()
-                && aquosCycleLastVariant(false, true)) {
-            return true;
-        }
         Native.aquosSetComposing(aquos, composing || !aquosPreview.isEmpty());
         String snap = Native.aquosKey(aquos, AQ_POUND, SystemClock.uptimeMillis());
         if (snap == null) return false;
@@ -2440,6 +2482,18 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
             case "emoji":
                 // Right soft key while idle: 絵文字・記号ピッカー.
                 onEmoji();
+                break;
+            case "enter":
+                // ケータイ入力 `*` with no convertible target: 改行 (Enter).
+                // In あ漢 mode the composing reading is committed first.
+                if (isHiragana && composing && ctx != 0) {
+                    finishEnter(pendingEnter, null);
+                    cancelCloud();
+                    clearUndo();
+                    String s = Native.key(ctx, Native.KEY_ENTER);
+                    if (s != null) apply(s);
+                }
+                direct(Native.KEY_ENTER);
                 break;
             default:
                 break;
@@ -3628,6 +3682,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     private boolean apply(Native.State st, InputConnection ic, UndoTarget replace) {
         zlLive = st.zlLive;
         zlSurface = st.zlSurface == null ? "" : st.zlSurface;
+        lastPreedit = st.preedit == null ? "" : st.preedit;
         ic.beginBatchEdit();
         if (replace != null && !ic.setComposingRegion(replace.end - replace.text.length(), replace.end)) {
             Native.reset(ctx);

@@ -2,14 +2,19 @@
 # Fetches the v3 dictionary and ZenzLite model needed by scripts/build-aquos.sh
 # into data/ and verifies their SHA-256 (see data/assets.json for all profiles).
 #
-# The binaries are not committed to git. By default they are fetched from
-# Hugging Face DTT-JP/sweet-ime-lite-assets; ASSETS_BASE_URL can select another
-# compatible host. Optional profiles for the in-app 「辞書・モデル切替」 screen:
+# The binaries are not committed to git. By default:
+#   - dictionaries come from Hugging Face DTT-JP/sweet-ime-lite-assets
+#   - models come from their dedicated Hugging Face repository
+#     (DTT-JP/zenzlite-v3-xsmall-iq4xs)
+# Both repositories are in the SweetIME Lite collection:
+#   https://huggingface.co/collections/dtt-jp/sweetime-lite-6b2e3657d9826b02a58eca7a
 #   sw02_d7000_k1024r.dict     -> data/system-aquos.dict   (14,175,519 B)  SWDICT02
 #   v3_xsmall-iq4wte-p192.swz  -> data/zenzlite.swz        (12,394,176 B)  xsmall p192
 # Optional profiles downloaded from the settings screen (not fetched here):
 #   sw02_d5500_k1024r.dict (4.8 MB), sw02_d4750_k512.dict (2.2 MB),
+#   v3_xsmall-iq4xs-p192-imatrix-w3apf.swz (12.4 MB), v3_xsmall-q8wte-p192.swz (14.0 MB),
 #   v3_sweetzenz-iq4wte-p384.swz (49.4 MB)
+#   (dictionaries: DTT-JP/sweet-ime-lite-assets; models: dedicated model repos)
 #
 # Usage:
 #   bash scripts/fetch-assets.sh                  # download from Hugging Face
@@ -17,23 +22,28 @@
 #   bash scripts/fetch-assets.sh --with-full-dict # also data/system.dict; requires a local file or ASSETS_FULL_DICT_URL
 #   bash scripts/fetch-assets.sh --force          # re-fetch even when a valid file already exists
 #
-# Hosting switch (one environment variable; optional because Hugging Face is the default):
-#   ASSETS_BASE_URL=https://huggingface.co/DTT-JP/sweet-ime-lite-assets/resolve/main \
-#     bash scripts/fetch-assets.sh
+# Hosting switches (optional; Hugging Face is the default):
+#   ASSETS_BASE_URL  base URL for dictionaries
+#                    (default https://huggingface.co/DTT-JP/sweet-ime-lite-assets/resolve/main)
+#   MODEL_BASE_URL   base URL for the default model
+#                    (default https://huggingface.co/DTT-JP/zenzlite-v3-xsmall-iq4xs/resolve/main)
+#   The short form https://hf.co/<repo>/resolve/main works too (hf.co redirects to huggingface.co).
 #   A GitHub Release can also be used by setting ASSETS_BASE_URL to its download URL,
 #   e.g. https://github.com/DTT-JP/sweet-ime-lite/releases/download/assets-v3.
-#   https://hf.co/DTT-JP/sweet-ime-lite-assets/resolve/main also works (curl -L follows it).
 #
 # Environment:
-#   ASSETS_BASE_URL  host base URL (default: Hugging Face)
+#   ASSETS_BASE_URL       host base URL for dictionaries (default: Hugging Face assets repo)
+#   MODEL_BASE_URL        host base URL for the default model (default: Hugging Face model repo)
 #   ASSETS_FULL_DICT_URL  direct URL for optional system.dict (not on the default host)
-#   GITHUB_TOKEN     optional token, for a private GitHub repository
+#   GITHUB_TOKEN          optional token, for a private GitHub repository
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DATA="$ROOT/data"
-BASE_URL="${ASSETS_BASE_URL:-https://huggingface.co/DTT-JP/sweet-ime-lite-assets/resolve/main}"
-BASE_URL="${BASE_URL%/}"
+DICT_BASE_URL="${ASSETS_BASE_URL:-https://huggingface.co/DTT-JP/sweet-ime-lite-assets/resolve/main}"
+DICT_BASE_URL="${DICT_BASE_URL%/}"
+MODEL_BASE_URL="${MODEL_BASE_URL:-https://huggingface.co/DTT-JP/zenzlite-v3-xsmall-iq4xs/resolve/main}"
+MODEL_BASE_URL="${MODEL_BASE_URL%/}"
 FULL_DICT_URL="${ASSETS_FULL_DICT_URL:-}"
 FROM=""
 WITH_FULL=0
@@ -69,10 +79,10 @@ sha256_of() {
   fi
 }
 
-# destination file name | hosted asset name | SHA-256 | bytes
+# destination file name | hosted asset name | SHA-256 | bytes | source (dict | model | full)
 FILES=(
-  "system-aquos.dict|sw02_d7000_k1024r.dict|63db32c52c79bf8781744933cfb388a2f906106d829c675c7a83f1a00b9891ff|14175519"
-  "zenzlite.swz|v3_xsmall-iq4wte-p192.swz|735dbca22ef4f599c6c352a70c41e6aff7462b657847a83b7b40dec572ec201f|12394176"
+  "system-aquos.dict|sw02_d7000_k1024r.dict|63db32c52c79bf8781744933cfb388a2f906106d829c675c7a83f1a00b9891ff|14175519|dict"
+  "zenzlite.swz|v3_xsmall-iq4wte-p192.swz|735dbca22ef4f599c6c352a70c41e6aff7462b657847a83b7b40dec572ec201f|12394176|model"
 )
 if [ "$WITH_FULL" = "1" ]; then
   if [ -z "$FROM" ] && [ -z "$FULL_DICT_URL" ]; then
@@ -85,7 +95,7 @@ if [ "$WITH_FULL" = "1" ]; then
       exit 1
     fi
   fi
-  FILES+=("system.dict|system.dict|3431e97fe8d9575f767ddc1a7888ef3c525a32deaa871d1733c489d87d781e03|86552617")
+  FILES+=("system.dict|system.dict|3431e97fe8d9575f767ddc1a7888ef3c525a32deaa871d1733c489d87d781e03|86552617|full")
 fi
 
 if [ -z "$FROM" ] && ! command -v curl >/dev/null 2>&1; then
@@ -96,7 +106,7 @@ fi
 mkdir -p "$DATA"
 
 for spec in "${FILES[@]}"; do
-  IFS='|' read -r dest asset sha bytes <<< "$spec"
+  IFS='|' read -r dest asset sha bytes source <<< "$spec"
   target="$DATA/$dest"
 
   if [ -f "$target" ] && [ "$FORCE" != "1" ]; then
@@ -121,11 +131,17 @@ for spec in "${FILES[@]}"; do
     echo "Copying $src"
     cp "$src" "$target.part"
   else
-    if [ "$dest" = "system.dict" ] && [ -n "$FULL_DICT_URL" ]; then
-      url="$FULL_DICT_URL"
-    else
-      url="$BASE_URL/$asset"
-    fi
+    case "$source" in
+      dict) url="$DICT_BASE_URL/$asset" ;;
+      model) url="$MODEL_BASE_URL/$asset" ;;
+      *)
+        if [ -n "$FULL_DICT_URL" ]; then
+          url="$FULL_DICT_URL"
+        else
+          url="$DICT_BASE_URL/$asset"
+        fi
+        ;;
+    esac
     echo "Downloading $url"
     auth=()
     case "$url" in
@@ -138,7 +154,11 @@ for spec in "${FILES[@]}"; do
     if ! curl -fsSL --retry 3 --retry-delay 2 --proto '=https' "${auth[@]}" -o "$target.part" "$url"; then
       rm -f "$target.part"
       echo "ERROR: ダウンロードに失敗しました: $url" >&2
-      echo "       ダウンロード元URLに $asset があるか確認してください（data/assets.json）。" >&2
+      case "$source" in
+        dict) echo "       ASSETS_BASE_URL ($DICT_BASE_URL) に $asset があるか確認してください（data/assets.json）。" >&2 ;;
+        model) echo "       MODEL_BASE_URL ($MODEL_BASE_URL) に $asset があるか確認してください（data/assets.json）。" >&2 ;;
+        *) echo "       ダウンロード元URLに $asset があるか確認してください（data/assets.json）。" >&2 ;;
+      esac
       exit 1
     fi
   fi

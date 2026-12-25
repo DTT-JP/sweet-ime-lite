@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'リリースするバージョン（例: 2.4.0-aquos3。空ならタグと Cargo.toml から自動決定）'
+        description: 'リリースするバージョン（例: 3.0.2-sw2.4.0。空ならタグと Cargo.toml から自動決定）'
         required: false
         default: ''
       sha:
@@ -48,12 +48,21 @@ jobs:
           else
             BASE="$(sed -nE '/^\[workspace\.package\]/,/^\[/ s/^version *= *"([^"]+)".*/\1/p' Cargo.toml | head -n1)"
             [ -n "$BASE" ] || { echo "::error::Cargo.toml からバージョンを取得できませんでした"; exit 1; }
+            # v<Lite>-sw<Upstream> (docs/VERSIONING.md); legacy tags keep -aquos3.
+            UPSTREAM="$(sed -nE '/^\[workspace\.metadata\.sweet-lite\]/,/^\[/ s/^upstream *= *"([^"]+)".*/\1/p' Cargo.toml | head -n1)"
+            SFX=""
+            if [ -n "$UPSTREAM" ]; then SFX="sw${UPSTREAM}"; fi
             LATEST_TAG="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n1 || true)"
             if [ -z "$LATEST_TAG" ]; then
-              VERSION="${BASE}-aquos3"
+              [ -n "$SFX" ] || SFX="aquos3"
+              VERSION="${BASE}-${SFX}"
             else
               LVER="${LATEST_TAG#v}"
               LCORE="${LVER%%-*}"
+              LSUF=""
+              case "$LVER" in *-*) LSUF="${LVER#*-}" ;; esac
+              [ -n "$SFX" ] || SFX="$LSUF"
+              [ -n "$SFX" ] || SFX="aquos3"
               IFS=. read -r LMAJ LMIN LPAT <<< "$LCORE"
               IFS=. read -r BMAJ BMIN BPAT <<< "$BASE"
               LMAJ="${LMAJ//[!0-9]/}"; LMIN="${LMIN//[!0-9]/}"; LPAT="${LPAT//[!0-9]/}"
@@ -61,15 +70,19 @@ jobs:
               if [ "$((10#${BMAJ:-0}))" -gt "$((10#${LMAJ:-0}))" ] || \
                  { [ "$((10#${BMAJ:-0}))" -eq "$((10#${LMAJ:-0}))" ] && [ "$((10#${BMIN:-0}))" -gt "$((10#${LMIN:-0}))" ]; } || \
                  { [ "$((10#${BMAJ:-0}))" -eq "$((10#${LMAJ:-0}))" ] && [ "$((10#${BMIN:-0}))" -eq "$((10#${LMIN:-0}))" ] && [ "$((10#${BPAT:-0}))" -gt "$((10#${LPAT:-0}))" ]; }; then
-                VERSION="${BASE}-aquos3"
+                VERSION="${BASE}-${SFX}"
               else
                 NEXT_PAT=$(( 10#${LPAT:-0} + 1 ))
-                VERSION="${LMAJ}.${LMIN}.${NEXT_PAT}-aquos3"
+                VERSION="${LMAJ}.${LMIN}.${NEXT_PAT}-${SFX}"
               fi
             fi
           fi
           VERSION="${VERSION#v}"
           [ -n "$VERSION" ] || { echo "::error::バージョンを決められませんでした"; exit 1; }
+          case "$VERSION" in
+            [0-9]*.[0-9]*.[0-9]*-sw[0-9]*.[0-9]*.[0-9]*|[0-9]*.[0-9]*.[0-9]*-aquos3|[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "::warning::想定外のバージョン形式です: $VERSION (例: 3.0.2-sw2.4.0)" ;;
+          esac
           CORE="${VERSION%%-*}"
           IFS=. read -r MAJ MIN PAT <<< "$CORE"
           MAJ="${MAJ//[!0-9]/}"; MIN="${MIN//[!0-9]/}"; PAT="${PAT//[!0-9]/}"

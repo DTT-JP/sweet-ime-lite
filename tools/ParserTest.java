@@ -131,6 +131,34 @@ public final class ParserTest {
         // Reflecting classes loads fine without System.loadLibrary.
         ok(Field.class != null, "sanity");
 
+        // ---- ZlDiagnostics: timing clamp, counters and summary ----
+        ZlDiagnostics.reset();
+        eq(ZlDiagnostics.clampEnterWaitMs(0), 900L, "enter wait default");
+        eq(ZlDiagnostics.clampEnterWaitMs(-10), 900L, "enter wait negative -> default");
+        eq(ZlDiagnostics.clampEnterWaitMs(200), 900L, "enter wait short latency -> base 900");
+        eq(ZlDiagnostics.clampEnterWaitMs(700), 1050L, "enter wait 1.5x measured");
+        eq(ZlDiagnostics.clampEnterWaitMs(1200), 1500L, "enter wait clamped to 1500");
+        eq(ZlDiagnostics.clampEnterWaitMs(5000), 1500L, "enter wait clamped max");
+        eq(ZlDiagnostics.LIVE_DELAY_MS, 250L, "live delay 250 ms");
+        ok(ZlDiagnostics.recordDone(412, true), "first done logs");
+        ok(ZlDiagnostics.recordDone(380, false), "second done logs");
+        eq(ZlDiagnostics.lastMs(), 380L, "last_ms updated");
+        ok(ZlDiagnostics.record("timeout"), "third event logs");
+        ok(!ZlDiagnostics.record("cancel"), "fourth event does not spam the log");
+        ZlDiagnostics.record("low_load_skip");
+        String zs = ZlDiagnostics.summary();
+        ok(zs.contains("last_ms=380"), "summary last_ms: " + zs);
+        ok(zs.contains("done=2"), "summary done: " + zs);
+        ok(zs.contains("changed=1"), "summary changed: " + zs);
+        ok(zs.contains("unchanged=1"), "summary unchanged: " + zs);
+        ok(zs.contains("cancel=1"), "summary cancel: " + zs);
+        ok(zs.contains("timeout=1"), "summary timeout: " + zs);
+        ok(zs.contains("low_load_skip=1"), "summary low_load_skip: " + zs);
+        ok(zs.contains("last=low_load_skip"), "summary last: " + zs);
+        ZlDiagnostics.reset();
+        ok(ZlDiagnostics.summary().contains("last_ms=-") && ZlDiagnostics.summary().contains("last=未実行"),
+                "reset summary: " + ZlDiagnostics.summary());
+
         System.out.println("ParserTest OK: " + checks + " checks passed");
     }
 }
