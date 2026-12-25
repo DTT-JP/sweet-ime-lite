@@ -800,19 +800,31 @@ impl Context {
         Some(self.snapshot())
     }
 
+    /// Whether `auto_low_load` is currently switching live refinement off for
+    /// this context while a reranker is active (system under high CPU/memory
+    /// load). Exposed to the app's ZL diagnostics so a paused ZL is visible.
+    pub fn live_low_load_blocked(&self) -> bool {
+        converter().is_some_and(|c| c.has_reranker()) && self.session.live_blocked_by_low_load()
+    }
+
     /// Shows the refined live conversion if the reading is still the one
-    /// typed; `None` when nothing changed.
+    /// typed. Returns a snapshot whenever the reranker's result now belongs to
+    /// the current live conversion, even when the surface text is unchanged,
+    /// so the UI's ZL稼働 badge can honestly turn on. `None` for a stale
+    /// reading or when live refinement is unavailable.
     pub fn apply_live(&mut self, reading: &str, surface: &str) -> Option<String> {
         // The reranker ran for this reading: remember its surface while the
         // live conversion is still about this reading (reported honestly as
         // the ZL-live flag in snapshot).
         let current = self.session.live_request().is_some_and(|(r, _)| r == reading);
-        let changed = self.session.apply_live(reading, surface);
+        self.session.apply_live(reading, surface);
         if current {
             self.zl_reading = Some(reading.to_owned());
             self.zl_surface = Some(surface.to_owned());
+            Some(self.snapshot())
+        } else {
+            None
         }
-        changed.then(|| self.snapshot())
     }
 
     /// Whether a conversion is shown (Space picks the next candidate).

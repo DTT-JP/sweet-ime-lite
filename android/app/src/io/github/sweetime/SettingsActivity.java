@@ -1777,6 +1777,7 @@ public final class SettingsActivity extends Activity {
                 : keyCodeToString(lastS) + " (" + lastS + ")").append('\n');
         sb.append("最終キー(IME): ").append(lastI == 0 ? "未入力"
                 : keyCodeToString(lastI) + " (" + lastI + ")").append('\n');
+        sb.append(ZlDiagnostics.summary()).append('\n');
         sb.append("画面: ").append(cfg.screenWidthDp).append('×').append(cfg.screenHeightDp)
                 .append("dp / ").append(cfg.orientation == Configuration.ORIENTATION_LANDSCAPE
                         ? "横向き" : "縦向き");

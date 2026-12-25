@@ -216,6 +216,25 @@ assert 'zenzlite_active()' in lib_rs and 'u8::from(zl_live)' in lib_rs
 native_java = read('Native.java')
 assert 'boolean zlLive;' in native_java and 'String zlSurface' in native_java
 assert 'st.zlLive = f.length >= 9' in native_java and 'f[9]' in native_java
+# v3.0.2: ZL live-refinement diagnostics (adaptive Enter wait + counters)
+zld = read('ZlDiagnostics.java')
+for needle in ['LIVE_DELAY_MS = 250', 'ENTER_WAIT_MS = 900', 'ENTER_WAIT_MIN_MS = 500',
+               'ENTER_WAIT_MAX_MS = 1500', 'clampEnterWaitMs', 'last_ms=', 'changed=',
+               'unchanged=', 'cancel=', 'timeout=', 'low_load_skip=']:
+    assert needle in zld, f'ZlDiagnostics missing {needle}'
+assert 'ZlDiagnostics.summary()' in settings, 'Settings 診断 must show the ZL summary'
+assert 'ZlDiagnostics.enterWaitMs()' in ime and 'ZlDiagnostics.LIVE_DELAY_MS' in ime
+assert 'ZlDiagnostics.recordDone(' in ime and 'ZlDiagnostics.record("low_load_skip")' in ime
+assert 'Log.i(TAG, ZlDiagnostics.summary())' in ime
+assert 'static native boolean liveLowLoadBlocked(' in native_java
+assert 'Native.liveLowLoadBlocked(ctx)' in ime
+assert 'live_blocked_by_low_load' in lib_rs
+engine_live = open(os.path.join(root, 'crates/engine/src/session/live.rs'), encoding='utf-8').read()
+assert 'live_low_load_skips' in engine_live and 'live_request_skipped' in engine_live
+assert 'pub use live::live_low_load_skips;' in open(os.path.join(root, 'crates/engine/src/session.rs'), encoding='utf-8').read()
+assert 'Native_liveLowLoadBlocked' in open(os.path.join(root, 'crates/android/src/ffi.rs'), encoding='utf-8').read()
+# apply_live now reports the honest ZL-active snapshot even when text is unchanged
+assert 'Some(self.snapshot())' in lib_rs
 # Variable-width flow rows + ScrollView + auto-scroll + per-candidate ZL chip
 assert 'private ScrollView aquosScroll;' in ime
 assert 'aquosFlowRows' in ime and 'aquosCellRow' in ime and 'aquosCellCol' in ime

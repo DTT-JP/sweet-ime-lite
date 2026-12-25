@@ -330,6 +330,20 @@ pub unsafe extern "system" fn Java_io_github_sweetime_Native_liveRequest(
 /// # Safety
 /// `p` is a live context.
 #[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_io_github_sweetime_Native_liveLowLoadBlocked(
+    _: JNIEnv,
+    _: JClass,
+    p: jlong,
+) -> jboolean {
+    let Some(c) = (unsafe { ctx(p) }) else {
+        return 0;
+    };
+    guard(false, || c.live_low_load_blocked()) as jboolean
+}
+
+/// # Safety
+/// `p` is a live context.
+#[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_io_github_sweetime_Native_cloudReading(
     mut env: JNIEnv,
     _: JClass,

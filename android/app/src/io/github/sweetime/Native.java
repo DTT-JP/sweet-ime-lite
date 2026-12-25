@@ -82,6 +82,9 @@ final class Native {
     /** The live conversion to refine with zenz ("reading\u001fleft"), or null. */
     static native String liveRequest(long ctx);
 
+    /** True while auto_low_load is switching live refinement off (busy system). */
+    static native boolean liveLowLoadBlocked(long ctx);
+
     static native String cloudReading(long ctx);
 
     /** Adds cloud candidates for the same reading, separated by U+001E. */

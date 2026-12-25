@@ -1,8 +1,10 @@
 //! Live conversion and suggestions while the reading is being composed.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::romaji::Composer;
+use crate::system_load::LoadState;
 use crate::{Conversion, ConverterApi, english, special, typo};
 
 use super::{
@@ -13,6 +15,31 @@ const SUGGESTION_LIMIT: usize = 5;
 const SYMBOL_SUGGESTIONS: usize = 2;
 const TYPO_SUGGESTION_BUDGET: Duration = Duration::from_millis(4);
 const TYPO_REPLACEMENT_MARGIN: i32 = 1000;
+
+/// How many live requests `auto_low_load` has skipped (logged/exposed by the
+/// AQUOS fork's diagnostics so a chosen ZL model never looks silently dead).
+static LOW_LOAD_SKIPS: AtomicU64 = AtomicU64::new(0);
+
+/// Whether a live request would be skipped for `options` and `load`.
+/// Plain function so the rule is unit-testable without a busy CPU.
+fn live_request_skipped(options: &crate::Options, load: LoadState) -> bool {
+    options.auto_low_load && load.is_low_load()
+}
+
+fn note_low_load_skip() {
+    LOW_LOAD_SKIPS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Number of live-request lookups skipped so far by `auto_low_load`.
+pub fn live_low_load_skips() -> u64 {
+    LOW_LOAD_SKIPS.load(Ordering::Relaxed)
+}
+
+/// Resets the skip counter (tests only).
+#[cfg(test)]
+pub fn reset_live_low_load_skips() {
+    LOW_LOAD_SKIPS.store(0, Ordering::Relaxed);
+}
 
 #[derive(Clone)]
 pub(super) struct LiveConversion {
@@ -134,10 +161,20 @@ impl Session {
         true
     }
 
+    /// Whether `auto_low_load` is switching live refinement off right now.
+    ///
+    /// Frontends (SweetIME Lite) show this in their diagnostics instead of
+    /// silently starving the selected ZenzLite/Zenz model while the system is
+    /// busy.
+    pub fn live_blocked_by_low_load(&self) -> bool {
+        live_request_skipped(&self.options, crate::system_load::state())
+    }
+
     /// The reading and left context of the live conversion shown now, for
     /// refining it in the background (e.g. with a neural reranker).
     pub fn live_request(&self) -> Option<(String, String)> {
-        if self.options.auto_low_load && crate::system_load::state().is_low_load() {
+        if self.live_blocked_by_low_load() {
+            note_low_load_skip();
             return None;
         }
         let live = self
@@ -665,8 +702,73 @@ fn stable_live(refined: Option<&LiveConversion>, reading: &str, lattice: &Conver
 
 #[cfg(test)]
 mod tests {
-    use super::{Conversion, LiveConversion, stable_live};
+    use super::{Conversion, LiveConversion, live_request_skipped, stable_live};
     use crate::Segment;
+    use crate::system_load::LoadState;
+
+    #[test]
+    fn auto_low_load_skips_live_only_when_enabled_and_loaded() {
+        let mut options = crate::Options::default();
+        assert!(options.auto_low_load, "auto_low_load is on by default");
+        let cpu = LoadState {
+            high_cpu: true,
+            high_memory: false,
+        };
+        let mem = LoadState {
+            high_cpu: false,
+            high_memory: true,
+        };
+        assert!(live_request_skipped(&options, cpu));
+        assert!(live_request_skipped(&options, mem));
+        assert!(!live_request_skipped(&options, LoadState::NORMAL));
+        options.auto_low_load = false;
+        assert!(!live_request_skipped(
+            &options,
+            LoadState {
+                high_cpu: true,
+                high_memory: true,
+            }
+        ));
+        let mut session = crate::Session::new();
+        session.options.auto_low_load = false;
+        assert!(!session.live_blocked_by_low_load());
+
+        let before = super::live_low_load_skips();
+        super::note_low_load_skip();
+        assert_eq!(super::live_low_load_skips(), before + 1);
+        super::reset_live_low_load_skips();
+        assert_eq!(super::live_low_load_skips(), 0);
+    }
+
+    #[test]
+    fn apply_live_updates_only_the_current_reading() {
+        let mut s = crate::Session::new();
+        s.options.live_conversion = true;
+        s.comp.live = Some(LiveConversion {
+            reading: "きょう".into(),
+            surface: "京".into(),
+            last_segment_start_byte: None,
+        });
+        assert_eq!(s.live_request().map(|(r, _)| r), Some("きょう".into()));
+        assert!(!s.apply_live("あした", "明日"));
+        assert_eq!(s.comp.live.as_ref().unwrap().surface, "京");
+        assert!(s.apply_live("きょう", "今日"));
+        assert_eq!(s.comp.live.as_ref().unwrap().surface, "今日");
+        // Same surface again: nothing to repaint, but still the refined preview.
+        assert!(!s.apply_live("きょう", "今日"));
+        assert_eq!(
+            s.comp.refined.as_ref().map(|r| r.surface.as_str()),
+            Some("今日")
+        );
+        // A new reading replaces the preview, and a stale result is ignored.
+        s.comp.live = Some(LiveConversion {
+            reading: "きょうは".into(),
+            surface: "今日は".into(),
+            last_segment_start_byte: None,
+        });
+        assert!(!s.apply_live("きょう", "今日"));
+        assert_eq!(s.comp.live.as_ref().unwrap().surface, "今日は");
+    }
 
     fn conv(segs: &[(&str, &str)]) -> Conversion {
         Conversion {

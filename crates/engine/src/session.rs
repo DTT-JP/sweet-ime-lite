@@ -15,6 +15,7 @@ mod url;
 
 use conversion::{Converting, SegState, SegmentSource};
 use live::{LiveConversion, LiveTypo};
+pub use live::live_low_load_skips;
 pub use options::{
     AnimationSpeed, AppIconStyle, CandidateFontWeight, CandidateNumberLabelStyle, ModeIconStyle,
     Options, PunctuationStyle, ReadingColor, TypedInputStyle,
