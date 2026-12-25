@@ -528,3 +528,40 @@ cargo build --release -p sweet-android --example ajimee_bench
   新 APK: 34,559,219 bytes / SHA-256 `00c0d0ff9aa5459a14ea1014a67cf921ee4492094c5f7c0f76cae04836cd27c2`、
   ZIP: 21,261,924 bytes / `1dd4a24e8cf3e8edc222ab0720ee1d3b7eadec5bf97065bd699d9afafef527e5`。
   詳細はビルド環境の検証ログ末尾。
+
+---
+
+## 10. 2026-12-25 実機検証: SG805SH/NP805SH の OS ソフトキー（純正丸 @SK_AUTO_SELECT と中央ラベル規則）
+
+実機 SHARP SG805SH/NP805SH（コード名 Jorge、Android 8.1 / SDK 27）で
+`com.nextfp.android.util.NfpSoftkeyGuide` の実体を確認し、SoftkeyBar を作り直した。
+
+- **Manifest**: `<uses-library android:name="com.nextfp.android.util" android:required="false" />`
+  を `<application>` の内側に追加（`<manifest>` 直下だと aapt2 が失敗する）。
+- **Reflection**: `/system/framework/com.nextfp.android.util.jar` は `classes.dex` のみで
+  `.class` が無いため javac の classpath には使えず、リフレクションが正攻法。
+- **定数**: インデックスは `NfpSoftkeyGuide` 自身に定義 —
+  `INDEX_CSK = 0`（中央）、`INDEX_SK1 = 1`（左）、`INDEX_SK2 = 2`（右）、
+  `INDEX_SK3 = 3`、`INDEX_SK4 = 4`、`FLAG_KEEP_STATE = 1`。
+  定数クラスは `com.nextfp.android.app.NfpConstants`（`...util.NfpConstants` は誤り）。
+  3 ボタン判定は `PackageManager.hasSystemFeature("com.nextfp.android.util.nfpsoftkeyguide.3button")`。
+- **純正丸（中央）**: CSK のテキストを `"@SK_AUTO_SELECT"` にすると SystemUI が純正の丸アイコンを描く。
+  **`""` を渡すとバー全体が透明化、`null` は中央が黒い空白になる（実機検証済み）**。
+  だから中央は絶対に空文字・null にせず、純正にしたいときは必ず `"@SK_AUTO_SELECT"` を渡す。
+  `State.unsetOperation(CSK)` はクライアント側の状態を戻すだけで表示は戻らないので使わない。
+- **反映順序**: `translucent(false)`（不透明）→ 全スロット `setText` → `setEnabled` → `show()` → `invalidate()`。
+  半透明にする場合も `translucent(true)` を先に呼んでから `setText`、最後に `show()`/`invalidate()`。
+- **無効スロット**: 空ラベルにせず非空テキスト＋`setEnabled(idx, false)`（グレー表示）。
+- **中央ボタンの規則（ユーザー指定）**:
+  **上下左右キーで選択が動くときは純正丸（`@SK_AUTO_SELECT`）、そうでないときは文字表示。**
+  - 純正丸: `SettingsActivity` の 12 キーメニューと全サブ画面リスト（D-pad ↑/↓）、
+    `SweetIme` の候補グリッド（2 件以上・pending なし）、絵文字パネル、文字種メニュー、
+    クイックメニュー、クリップボード一覧。
+  - 文字表示: 入力中・変換中・pending 中・直接入力プレビュー中（確定）、
+    候補 1 件（確定）、アイドル入力欄（改行 / 検索 / 送信 / 完了 / 移動 / 次へ / 前へ / 決定 を
+    `EditorInfo` の Enter アクションから決定）、設定の EditText 編集中（改行 / 決定など）、
+    選択行の無い画面（決定・無効）。
+- **フォールバック**: NextFP 以外の端末では `@SK_AUTO_SELECT` を解釈しないため、中央は文字「決定」に落とす。
+  `SoftkeyBar` が未対応ならアプリ内の 1 行フォールバックバーを表示する。
+- **診断**: `SoftkeyBar.diagnostic()` が `3button=yes/no`・スロット・メソッド・現在モード
+  （`native-csk` / `text-csk`）を返す。設定の「このアプリについて・診断」と logcat `SweetIME` に出る。

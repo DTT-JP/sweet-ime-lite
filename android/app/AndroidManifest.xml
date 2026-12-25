@@ -21,6 +21,14 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules">
 
+        <!-- NextFP OS softkey guide (com.nextfp.android.util.NfpSoftkeyGuide,
+             SHARP SG805SH/NP805SH). Optional: absent on ordinary Android
+             phones. Must be inside <application> (aapt2 rejects it directly
+             under <manifest>). -->
+        <uses-library
+            android:name="com.nextfp.android.util"
+            android:required="false" />
+
         <activity
             android:name="io.github.sweetime.SettingsActivity"
             android:exported="true"

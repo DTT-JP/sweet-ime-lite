@@ -147,6 +147,8 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     private TextView aquosSoftRight;
     /** The real system softkey bar controller (Sharp/NextFP NfpSoftkeyGuide). */
     private SoftkeyBar softkeyBar;
+    /** Last center-button mode persisted to the IME SoftkeyBar diagnostic. */
+    private String lastSoftkeyMode = "";
     private int lastDiagKeyIme;
     /** The board (emoji / clipboard panel) shown as an overlay in the aquos fork. */
     private FrameLayout aquosBoard;
@@ -303,6 +305,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         Window w = dialog != null ? dialog.getWindow() : null;
         softkeyBar = SoftkeyBar.attach(w);
         String diag = softkeyBar.diagnostic();
+        lastSoftkeyMode = softkeyBar.mode();
         Log.i(TAG, "SoftkeyBar(IME): " + diag);
         Prefs.keyboard(this).edit().putString(Prefs.DIAG_SOFTKEY_IME, diag).apply();
     }
@@ -2854,15 +2857,55 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     }
 
     /**
+     * True when the D-pad moves the highlight across the candidate grid:
+     * multiple candidates, no pending ケータイ/ポケベル character, and the flow
+     * grid has been laid out (see {@code handleAquosGridKey}).
+     */
+    private boolean aquosGridNavigable() {
+        int n = candidateItems.length;
+        return aquosLayout != 2 && aquosPending.isEmpty() && aquosSel >= 0 && n > 1
+                && aquosCellRow != null && aquosCellRow.length == n && !aquosFlowRows.isEmpty();
+    }
+
+    /** Center label while idle: what Enter does in the current field (改行 / 検索 / 送信 / 完了 / 決定). */
+    private String idleEnterLabel() {
+        EditorInfo ei = getCurrentInputEditorInfo();
+        switch (enterAction()) {
+            case EditorInfo.IME_ACTION_SEARCH: return "検索";
+            case EditorInfo.IME_ACTION_SEND: return "送信";
+            case EditorInfo.IME_ACTION_DONE: return "完了";
+            case EditorInfo.IME_ACTION_GO: return "移動";
+            case EditorInfo.IME_ACTION_NEXT: return "次へ";
+            case EditorInfo.IME_ACTION_PREVIOUS: return "前へ";
+            default: break;
+        }
+        boolean noEnterAction = ei != null
+                && (ei.imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0;
+        boolean multiLine = ei != null
+                && (ei.inputType & EditorInfo.TYPE_TEXT_FLAG_MULTI_LINE) != 0;
+        if (noEnterAction || multiLine) return "改行";
+        return "決定";
+    }
+
+    /**
      * Updates the real OS bottom softkey bar (NfpSoftkeyGuide) and the
      * 1-line fallback guide. Coexistence: only the IME that owns the active
      * text target (or has an overlay open) writes the bar; while releasing /
      * idle on a non-text screen (SettingsActivity's 12-key menu, launcher,
      * dialogs) the foreground Activity's labels are never clobbered.
-     * Idle text field: 文字種 / (empty: Center passes through) / 記号;
-     * composing: (none) / 確定 / 変換;
-     * emoji picker: 前タブ / 決定 / 次タブ (long press either soft key: 閉じる);
-     * mode menu / quick menu / clipboard: 閉じる / 決定 / 閉じる.
+     *
+     * <p>Center rule (verified on SG805SH): the native round 決定
+     * ("@SK_AUTO_SELECT") is used while the D-pad moves a selection highlight
+     * — emoji grid, character-type menu, quick menu, clipboard list, or the
+     * candidate grid. Typing / composing / idle text field (no D-pad
+     * navigation) shows a clear text label instead (確定 / 改行 / 検索 / 送信 /
+     * 完了 ...). The center slot is NEVER blank: "" makes the whole bar
+     * transparent on this ROM.</p>
+     * Idle text field: 文字種 / 改行 (or the field's Enter action) / 記号;
+     * composing: 文字種(disabled) / 確定 / 変換;
+     * candidates (D-pad movable): 文字種 (disabled while composing) / native round / 変換 or 記号;
+     * emoji picker: 前タブ / native round / 次タブ (long press either soft key: 閉じる);
+     * mode menu / quick menu / clipboard: 閉じる / native round / 閉じる.
      */
     private void updateAquosSoftGuide() {
         if (aquosSoftLeft == null) return;
@@ -2871,33 +2914,70 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         String left;
         String center;
         String right;
+        boolean leftEnabled = true;
+        boolean centerEnabled = true;
+        boolean rightEnabled = true;
+        boolean nativeCenter = false; // D-pad selection navigation -> native round 決定
+        boolean holding = composing || !aquosPending.isEmpty() || !aquosPreview.isEmpty();
         if (emojiOpen) {
+            // D-pad moves the highlight across the emoji grid.
             left = "前タブ";
             center = "決定";
             right = "次タブ";
+            nativeCenter = true;
         } else if (aquosQuickOpen || aquosMenuOpen || clipboardOpen) {
+            // D-pad moves across the 4x3 character menu / quick menu / clipboard list.
             left = "閉じる";
             center = "決定";
             right = "閉じる";
-        } else if (composing || !aquosPending.isEmpty() || !aquosPreview.isEmpty()
-                || candidateItems.length > 0) {
-            left = ""; // disabled: left soft is neutral while composing
+            nativeCenter = true;
+        } else if (aquosGridNavigable()) {
+            // Candidate grid with 2+ items and nothing pending: D-pad moves across candidates.
+            nativeCenter = true;
+            center = "決定";
+            left = "文字種";
+            if (holding) {
+                leftEnabled = false; // native left soft is neutral while composing
+                right = "変換";
+            } else {
+                right = "記号";
+            }
+        } else if (holding) {
+            // Typing / composing without D-pad navigation: a text label is clearer.
+            left = "文字種";
+            leftEnabled = false; // native left soft is neutral while composing
             center = "確定";
             right = "変換";
-        } else {
-            // Idle text field: Center (決定) passes through to the app, so the
-            // IME must not advertise a 決定 action on the OS softkey bar.
+        } else if (candidateItems.length > 0) {
+            // Single candidate: Center commits it; the D-pad does not move a grid.
             left = "文字種";
-            center = "";
+            center = "確定";
+            right = "記号";
+        } else {
+            // Idle text field: Center passes through to the app (改行 / 検索 / 送信 / 完了 ...).
+            left = "文字種";
+            center = idleEnterLabel();
             right = "記号";
         }
         boolean nativeBar = softkeyBar != null && softkeyBar.isNativeSupported();
         if (aquosSoftRule != null) aquosSoftRule.setVisibility(nativeBar ? View.GONE : View.VISIBLE);
         if (aquosSoftBar != null) aquosSoftBar.setVisibility(nativeBar ? View.GONE : View.VISIBLE);
-        if (softkeyBar != null) softkeyBar.setKeys(left, center, right);
-        aquosSoftLeft.setText(left.isEmpty() ? "" : "左:" + left);
-        aquosSoftCenter.setText(center.isEmpty() ? "" : "中:" + center);
-        aquosSoftRight.setText(right.isEmpty() ? "" : "右:" + right);
+        if (softkeyBar != null) {
+            if (nativeCenter) {
+                softkeyBar.setButtonsNativeCenter(left, right, leftEnabled, rightEnabled);
+            } else {
+                softkeyBar.setButtons(left, center, right, leftEnabled, centerEnabled, rightEnabled);
+            }
+            String mode = softkeyBar.mode();
+            if (!mode.equals(lastSoftkeyMode)) {
+                lastSoftkeyMode = mode;
+                Prefs.keyboard(this).edit()
+                        .putString(Prefs.DIAG_SOFTKEY_IME, softkeyBar.diagnostic()).apply();
+            }
+        }
+        aquosSoftLeft.setText("左:" + left + (leftEnabled ? "" : "(無効)"));
+        aquosSoftCenter.setText("中:" + center);
+        aquosSoftRight.setText("右:" + right + (rightEnabled ? "" : "(無効)"));
     }
 
     /** Rebuilds the lower area: the quick menu, the 12-key mode menu, or the candidate grid. */
