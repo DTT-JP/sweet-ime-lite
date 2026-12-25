@@ -934,7 +934,7 @@ impl Converter {
                     .iter_mut()
                     .chain(&mut extras[..extra_cursor - extra_begin])
                 {
-                    let best = cost.saturating_add(i32::from(row[node.lid as usize]));
+                    let best = cost.saturating_add(row.get(node.lid as usize));
                     node.best = if best == i32::MAX {
                         best
                     } else {
@@ -970,7 +970,7 @@ impl Converter {
                 seed = id;
                 ceiling = i32::MIN;
                 for &lid in successors.iter() {
-                    let c = cost.saturating_add(i32::from(row[lid as usize]));
+                    let c = cost.saturating_add(row.get(lid as usize));
                     incoming[lid as usize] = (tag, c, id);
                     ceiling = ceiling.max(c);
                 }
@@ -982,7 +982,7 @@ impl Converter {
                 }
                 if let Some(row) = self.dict.connection_row_le(rid) {
                     for &lid in successors.iter() {
-                        let c = cost.saturating_add(i32::from(row[lid as usize]));
+                        let c = cost.saturating_add(row.get(lid as usize));
                         let entry = &mut incoming[lid as usize];
                         if c < entry.1
                             || (c == entry.1

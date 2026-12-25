@@ -178,6 +178,17 @@ final class Native {
     /** Whether conversion currently uses the compact ZenzLite v2 neural reranker. */
     static native boolean zenzliteActive();
 
+    // ---- v3 「辞書・モデル切替」 (SWDICT02 dictionaries + model profiles) ----
+    /**
+     * Applies a dictionary file (SWDICT01/SWDICT02) and a model file (.swz)
+     * right away; {@code modelPath} empty means 「モデルなし」 (dictionary only).
+     * Returns U+001F-separated fields: OK|FALLBACK|ERROR, dict path, model path,
+     * zl|none, message.
+     */
+    static native String switchAssets(String dictPath, String modelPath, String filesDir);
+    /** Active asset state: dict path, model path, zl|none, neural, zenzlite. */
+    static native String assetsInfo();
+
     // ---- AQUOSケータイ3 keypad (ケータイ入力 / ポベル入力) ----
     static native long aquosCreate(int layout, int mode);
     static native void aquosFree(long handle);

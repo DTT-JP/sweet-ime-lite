@@ -36,9 +36,105 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static NEXT_DICT_ID: AtomicU64 = AtomicU64::new(1);
 
 const MAGIC: &[u8; 8] = b"SWDICT01";
+const MAGIC_V2: &[u8; 8] = b"SWDICT02";
 const LEXICON_MAGIC: &[u8; 8] = b"SWLEX001";
 const HEADER_LEN: usize = 80;
+/// SWDICT02 header: the 80-byte SWDICT01 header plus connection-matrix
+/// dequantization parameters (i32 min, f32 step) and 8 reserved bytes.
+const HEADER_LEN_V2: usize = 96;
 const ENTRY_LEN: usize = 12;
+/// SWDICT02 packs each entry into one little-endian u64:
+/// `lid:10 | rid:10 | cost:13 | slen:7 | soff:24`.
+const ENTRY_LEN_V2: usize = 8;
+
+/// SWDICT02 limits enforced by [`build_v2`].
+pub const V2_MAX_DIM: usize = 1024;
+pub const V2_MAX_COST: i32 = 8191;
+pub const V2_MAX_SURFACE_LEN: usize = 127;
+pub const V2_MAX_STRINGS: usize = 1 << 24;
+
+/// Decoded fields of one dictionary entry.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct EntFields {
+    pub(crate) lid: u16,
+    pub(crate) rid: u16,
+    pub(crate) cost: i16,
+    pub(crate) slen: u16,
+    pub(crate) soff: u32,
+}
+
+#[inline]
+fn unpack_ent_v2(v: u64) -> EntFields {
+    EntFields {
+        lid: (v & 0x3ff) as u16,
+        rid: ((v >> 10) & 0x3ff) as u16,
+        cost: ((v >> 20) & 0x1fff) as i16,
+        slen: ((v >> 33) & 0x7f) as u16,
+        soff: ((v >> 40) & 0xff_ffff) as u32,
+    }
+}
+
+#[inline]
+fn pack_ent_v2(e: &SourceEntry) -> io::Result<u64> {
+    let lid = usize::from(e.lid);
+    let rid = usize::from(e.rid);
+    let cost = i32::from(e.cost);
+    if lid >= V2_MAX_DIM || rid >= V2_MAX_DIM {
+        return Err(invalid("SWDICT02: POS id out of range"));
+    }
+    if cost < 0 || cost > V2_MAX_COST {
+        return Err(invalid("SWDICT02: word cost out of range"));
+    }
+    let slen = e.surface.len();
+    if slen > V2_MAX_SURFACE_LEN {
+        return Err(invalid("SWDICT02: surface too long"));
+    }
+    Ok(u64::from(e.lid)
+        | (u64::from(e.rid) << 10)
+        | ((cost as u64) << 20)
+        | ((slen as u64) << 33))
+}
+
+/// Quantized connection-cost row: either raw `i16` values (SWDICT01) or
+/// `u8` codes scaled by `min + q * step` (SWDICT02).
+#[derive(Clone, Copy)]
+pub(crate) enum ConnRow<'a> {
+    I16(&'a [i16]),
+    U8 { row: &'a [u8], min: i32, step: f32 },
+}
+
+impl<'a> ConnRow<'a> {
+    #[inline]
+    pub(crate) fn get(&self, lid: usize) -> i32 {
+        match self {
+            ConnRow::I16(r) => i32::from(r[lid]),
+            ConnRow::U8 { row, min, step } => {
+                // `min + q * step` with round-to-nearest.
+                (*min as f32 + f32::from(row[lid]) * *step).round() as i32
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn min_value(&self) -> i32 {
+        match self {
+            ConnRow::I16(r) => min_i16_slice(r),
+            ConnRow::U8 { row, min, step } => {
+                let q = row.iter().copied().min().unwrap_or(0);
+                (*min as f32 + f32::from(q) * *step).round() as i32
+            }
+        }
+    }
+}
+
+fn scan_min_entry_cost_v2(bytes: &[u8], count: usize) -> i32 {
+    let mut m = i32::from(i16::MAX);
+    for chunk in bytes.as_chunks::<8>().0.iter().take(count) {
+        let v = u64::from_le_bytes(*chunk);
+        m = m.min(((v >> 20) & 0x1fff) as i32);
+    }
+    m
+}
 
 /// Bundled spellings shared by the dictionary compiler and neural reranker.
 pub const VRCHAT_TERMS: &str = include_str!("vrchat.tsv");
@@ -300,6 +396,11 @@ pub struct Dictionary {
     str_off: usize,
     str_end: usize,
     conn_off: usize,
+    /// SWDICT02 compact layout (8-byte packed entries, u8 connection matrix).
+    v2: bool,
+    /// Connection-cost dequantization for SWDICT02: cost = conn_min + q*conn_step.
+    conn_min: i32,
+    conn_step: f32,
     /// A lexicon without a connection matrix.
     lexicon: bool,
     /// Precomputed coarse POS class and feature flags per POS id (`dim` entries).
@@ -561,10 +662,21 @@ impl Dictionary {
             return Err(invalid("dictionary changed while opening"));
         }
         let b: &[u8] = &map;
-        if b.len() < HEADER_LEN || (&b[..8] != MAGIC && &b[..8] != LEXICON_MAGIC) {
+        let v2 = b.len() >= 8 && &b[..8] == MAGIC_V2;
+        let lexicon = b.len() >= 8 && &b[..8] == LEXICON_MAGIC;
+        let header_len = if v2 { HEADER_LEN_V2 } else { HEADER_LEN };
+        if b.len() < header_len || (!v2 && !lexicon && &b[..8] != MAGIC) {
             return Err(invalid("not a sweet-ime dictionary"));
         }
-        let lexicon = &b[..8] == LEXICON_MAGIC;
+        let (conn_min, conn_step) = if v2 {
+            (
+                i32::from_le_bytes(b[80..84].try_into().unwrap()),
+                f32::from_le_bytes(b[84..88].try_into().unwrap()),
+            )
+        } else {
+            (0, 0.0)
+        };
+        let ent_len = if v2 { ENTRY_LEN_V2 } else { ENTRY_LEN };
         let dim = rd_u32(b, 8) as usize;
         let unk_id = rd_u16(b, 12);
         if dim > usize::from(u16::MAX) + 1 || usize::from(unk_id) >= dim {
@@ -585,7 +697,7 @@ impl Dictionary {
         let fst_end = section_end(fst_off, fst_len, 1)?;
         let ent_off = read_size(32)?;
         let ent_count = read_size(40)?;
-        let ent_end = section_end(ent_off, ent_count, ENTRY_LEN)?;
+        let ent_end = section_end(ent_off, ent_count, ent_len)?;
         let str_off = read_size(48)?;
         let str_end = section_end(str_off, read_size(56)?, 1)?;
         let conn_off = read_size(64)?;
@@ -594,12 +706,15 @@ impl Dictionary {
                 return Err(invalid("lexicon with a connection matrix"));
             }
             (str_end, str_end)
+        } else if v2 {
+            let class_off = section_end(conn_off, dim, dim)?;
+            (class_off, section_end(class_off, dim, 1)?)
         } else {
             let class_off = section_end(conn_off, dim, dim * 2)?;
             (class_off, section_end(class_off, dim, 1)?)
         };
         let feat_off = read_size(72)?;
-        if fst_off < HEADER_LEN
+        if fst_off < header_len
             || ent_off < fst_end
             || str_off < ent_end
             || (!lexicon && conn_off < str_end)
@@ -662,7 +777,7 @@ impl Dictionary {
             }
         }
         drop(validation);
-        let ent_bytes_len = ent_count * ENTRY_LEN;
+        let ent_bytes_len = ent_count * ent_len;
         let ent_tmp = (ent_bytes_len > 0)
             .then(|| {
                 // SAFETY: read-only checked range on `file`; temporary view is dropped immediately
@@ -676,14 +791,29 @@ impl Dictionary {
                 }
             })
             .flatten();
-        let global_min_cost = scan_min_entry_cost(
-            ent_tmp.as_deref().unwrap_or(&b[ent_off..ent_end]),
-            ent_count,
-        );
+        let global_min_cost = if v2 {
+            scan_min_entry_cost_v2(
+                ent_tmp.as_deref().unwrap_or(&b[ent_off..ent_end]),
+                ent_count,
+            )
+        } else {
+            scan_min_entry_cost(
+                ent_tmp.as_deref().unwrap_or(&b[ent_off..ent_end]),
+                ent_count,
+            )
+        };
         drop(ent_tmp);
-        let conn_bytes_len = if lexicon { 0 } else { dim * dim * 2 };
-        let (global_min_conn, global_max_conn) = if conn_bytes_len == 0 {
+        let conn_bytes_len = if lexicon {
+            0
+        } else if v2 {
+            dim * dim
+        } else {
+            dim * dim * 2
+        };
+        let (global_min_conn, global_max_conn) = if lexicon || dim == 0 {
             (0, 0)
+        } else if v2 {
+            (conn_min, (conn_min as f32 + 255.0 * conn_step).round() as i32)
         } else {
             // SAFETY: same checked connection matrix section on `file`, dropped after scan.
             let conn_tmp = unsafe {
@@ -751,6 +881,9 @@ impl Dictionary {
             str_off,
             str_end,
             conn_off,
+            v2,
+            conn_min,
+            conn_step,
             lexicon,
             pos_meta: pos_meta.into_boxed_slice(),
             feat_base: feat_off,
@@ -814,6 +947,12 @@ impl Dictionary {
         if self.lexicon || row >= self.dim || col >= self.dim {
             return 0;
         }
+        if self.v2 {
+            let o = self.conn_off + row * self.dim + col;
+            return self.map.get(o).map_or(0, |&q| {
+                (self.conn_min as f32 + f32::from(q) * self.conn_step).round() as i32
+            });
+        }
         // `open_file_checked` verified `conn_off + dim * dim * 2 <= map.len()`.
         let o = self.conn_off + (row * self.dim + col) * 2;
         self.map
@@ -826,7 +965,7 @@ impl Dictionary {
     #[inline]
     pub(crate) fn connection_table_le(&self) -> Option<(&[i16], usize)> {
         #[cfg(target_endian = "little")]
-        if !self.lexicon && self.dim > 0 {
+        if !self.lexicon && !self.v2 && self.dim > 0 {
             let total = self.dim * self.dim;
             let bytes = self.map.get(self.conn_off..self.conn_off + total * 2)?;
             if (bytes.as_ptr() as usize).is_multiple_of(std::mem::align_of::<i16>()) {
@@ -852,7 +991,7 @@ impl Dictionary {
             return cached;
         }
         let m = if let Some(row) = self.connection_row_le(rid) {
-            min_i16_slice(row)
+            row.min_value()
         } else {
             let mut m = i32::MAX;
             for l in 0..self.dim {
@@ -890,9 +1029,9 @@ impl Dictionary {
             return None;
         }
         let b: &[u8] = &self.map;
-        let o = self.ent_off + idx * ENTRY_LEN;
-        let slen = rd_u16(b, o + 6) as usize;
-        let soff = rd_u32(b, o + 8) as usize;
+        let e = self.ent_at(b, idx);
+        let slen = e.slen as usize;
+        let soff = e.soff as usize;
         let end = soff.checked_add(slen)?;
         std::str::from_utf8(b[self.str_off..self.str_end].get(soff..end)?).ok()
     }
@@ -900,9 +1039,18 @@ impl Dictionary {
     /// Contiguous connection-cost row for `rid` on little-endian platforms when
     /// properly aligned, enabling cache-friendly inner loops over `lid`.
     #[inline]
-    pub(crate) fn connection_row_le(&self, rid: u16) -> Option<&[i16]> {
+    pub(crate) fn connection_row_le(&self, rid: u16) -> Option<ConnRow<'_>> {
         #[cfg(target_endian = "little")]
         if !self.lexicon && usize::from(rid) < self.dim {
+            if self.v2 {
+                let start = self.conn_off + usize::from(rid) * self.dim;
+                let row = self.map.get(start..start + self.dim)?;
+                return Some(ConnRow::U8 {
+                    row,
+                    min: self.conn_min,
+                    step: self.conn_step,
+                });
+            }
             // `open_file_checked` verified `conn_off + dim * dim * 2 <= map.len()`.
             let start = self.conn_off + usize::from(rid) * self.dim * 2;
             let len = self.dim * 2;
@@ -910,12 +1058,30 @@ impl Dictionary {
             if (bytes.as_ptr() as usize).is_multiple_of(std::mem::align_of::<i16>()) {
                 // SAFETY: length is `self.dim * 2` bytes, pointer is aligned to `i16`,
                 // and target endianness matches the little-endian dictionary layout.
-                return Some(unsafe {
+                return Some(ConnRow::I16(unsafe {
                     std::slice::from_raw_parts(bytes.as_ptr() as *const i16, self.dim)
-                });
+                }));
             }
         }
         None
+    }
+
+    /// Decodes entry `idx` (bounds already validated).
+    #[inline]
+    fn ent_at(&self, b: &[u8], idx: usize) -> EntFields {
+        if self.v2 {
+            let o = self.ent_off + idx * ENTRY_LEN_V2;
+            unpack_ent_v2(u64::from_le_bytes(b[o..o + 8].try_into().unwrap()))
+        } else {
+            let o = self.ent_off + idx * ENTRY_LEN;
+            EntFields {
+                lid: rd_u16(b, o),
+                rid: rd_u16(b, o + 2),
+                cost: rd_u16(b, o + 4) as i16,
+                slen: rd_u16(b, o + 6),
+                soff: rd_u32(b, o + 8),
+            }
+        }
     }
 
     #[inline]
@@ -960,14 +1126,13 @@ impl Dictionary {
             .into_iter()
             .flatten()
             .filter_map(move |i| {
-                let o = self.ent_off + i * ENTRY_LEN;
-                let lid = rd_u16(b, o);
-                let rid = rd_u16(b, o + 2);
+                let e = self.ent_at(b, i);
+                let (lid, rid) = (e.lid, e.rid);
                 if usize::from(lid) >= self.dim || usize::from(rid) >= self.dim {
                     return None;
                 }
-                let slen = rd_u16(b, o + 6) as usize;
-                let soff = rd_u32(b, o + 8) as usize;
+                let slen = e.slen as usize;
+                let soff = e.soff as usize;
                 let end = soff.checked_add(slen)?;
                 // Validate each surface instead of trusting the whole table once:
                 // a file changed while mapped must not yield an invalid `&str`,
@@ -976,7 +1141,7 @@ impl Dictionary {
                 Some(Entry {
                     lid,
                     rid,
-                    cost: rd_u16(b, o + 4) as i16,
+                    cost: e.cost,
                     surface,
                 })
             })
@@ -1195,13 +1360,12 @@ impl Dictionary {
     ) {
         let b: &[u8] = &self.map;
         for idx in self.entry_range(packed).into_iter().flatten() {
-            let o = self.ent_off + idx * ENTRY_LEN;
-            let cost = rd_u16(b, o + 4) as i16;
+            let e = self.ent_at(b, idx);
+            let cost = e.cost;
             if i32::from(cost) >= max_w {
                 break;
             }
-            let lid = rd_u16(b, o);
-            let rid = rd_u16(b, o + 2);
+            let (lid, rid) = (e.lid, e.rid);
             if usize::from(lid) < self.dim && usize::from(rid) < self.dim {
                 f(len, lid, rid, cost);
             }
@@ -1330,8 +1494,17 @@ impl Dictionary {
 
 // Bounded to single hiragana, keyed only by the immutable system dictionary.
 // No composition or user dictionary data is retained.
-type PackedEntry = [u8; ENTRY_LEN];
-type KanaGroup = std::sync::OnceLock<Box<[PackedEntry]>>;
+/// Normalized entry used by the per-kana compaction cache (format independent).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct KEnt {
+    lid: u16,
+    rid: u16,
+    cost: i16,
+    slen: u16,
+    soff: u32,
+}
+
+type KanaGroup = std::sync::OnceLock<Box<[KEnt]>>;
 
 pub(crate) struct KanaIndex(Box<[KanaGroup]>);
 
@@ -1354,31 +1527,24 @@ impl KanaIndex {
 // Same reading and left/right POS imply identical connection costs. Preserve
 // dictionary order among winners, including the last spelling on a tie.
 // Keep longer surfaces intact because they can produce counter variants.
-fn compact_group(entries: &[PackedEntry], strings: &[u8]) -> Box<[PackedEntry]> {
+fn compact_group(entries: &[KEnt]) -> Box<[KEnt]> {
     // Nonpositive costs can tie through saturation at i32::MIN.
-    let preserve = |e: &PackedEntry| rd_u16(e, 6) >= 6 || rd_u16(e, 4) as i16 <= 0;
+    let preserve = |e: &KEnt| e.slen >= 6 || e.cost <= 0;
+    let key = |e: &KEnt| u32::from(e.lid) | (u32::from(e.rid) << 16);
     let mut winners = std::collections::HashMap::with_capacity(entries.len());
     for (i, e) in entries.iter().enumerate() {
-        let len = rd_u16(e, 6) as usize;
         if preserve(e) {
             continue;
         }
-        if (rd_u32(e, 8) as usize)
-            .checked_add(len)
-            .is_none_or(|end| end > strings.len())
-        {
-            return entries.into();
-        }
-        let key = rd_u32(e, 0);
-        let best = winners.entry(key).or_insert(i);
-        if rd_u16(e, 4) as i16 <= rd_u16(&entries[*best], 4) as i16 {
+        let best = winners.entry(key(e)).or_insert(i);
+        if e.cost <= entries[*best].cost {
             *best = i;
         }
     }
     entries
         .iter()
         .enumerate()
-        .filter_map(|(i, e)| (preserve(e) || winners.get(&rd_u32(e, 0)) == Some(&i)).then_some(*e))
+        .filter_map(|(i, e)| (preserve(e) || winners.get(&key(e)) == Some(&i)).then_some(*e))
         .collect()
 }
 
@@ -1472,46 +1638,75 @@ impl Dictionary {
                 let packed = out.cat(node.final_output()).value();
                 let len = i + 1;
                 if let Some(range) = self.entry_range(packed) {
-                    // The entry section and range were checked at load and
-                    // lookup. Slice once for all homophones of this reading.
-                    let start = self.ent_off + range.start * ENTRY_LEN;
-                    let entries_end = self.ent_off + range.end * ENTRY_LEN;
-                    let (entries, _) = b[start..entries_end].as_chunks::<ENTRY_LEN>();
-                    let entries = if len == 3
-                        && (4..=512).contains(&entries.len())
+                    if len == 3
+                        && (4..=512).contains(&(range.end - range.start))
                         && let Some(group) =
                             index.and_then(|idx| idx.group(text.chars().next().unwrap()))
                     {
-                        group
-                            .get_or_init(|| compact_group(entries, str_bytes))
-                            .as_ref()
-                    } else {
-                        entries
-                    };
-                    for entry in entries {
-                        let lid = rd_u16(entry, 0);
-                        let rid = rd_u16(entry, 2);
-                        if usize::from(lid) >= self.dim || usize::from(rid) >= self.dim {
-                            continue;
+                        let ents = group.get_or_init(|| {
+                            let all: Vec<KEnt> = range
+                                .clone()
+                                .map(|idx| {
+                                    let e = self.ent_at(b, idx);
+                                    KEnt {
+                                        lid: e.lid,
+                                        rid: e.rid,
+                                        cost: e.cost,
+                                        slen: e.slen,
+                                        soff: e.soff,
+                                    }
+                                })
+                                .collect();
+                            compact_group(&all)
+                        });
+                        for e in ents.iter() {
+                            if usize::from(e.lid) >= self.dim || usize::from(e.rid) >= self.dim {
+                                continue;
+                            }
+                            let slen = e.slen as usize;
+                            let soff = e.soff as usize;
+                            let Some(end) = soff.checked_add(slen) else {
+                                continue;
+                            };
+                            let Some(surface_bytes) = str_bytes.get(soff..end) else {
+                                continue;
+                            };
+                            f(
+                                len,
+                                LazyEntry {
+                                    surface_offset: e.soff,
+                                    lid: e.lid,
+                                    rid: e.rid,
+                                    cost: e.cost,
+                                    surface_bytes,
+                                },
+                            );
                         }
-                        let slen = rd_u16(entry, 6) as usize;
-                        let soff = rd_u32(entry, 8) as usize;
-                        let Some(end) = soff.checked_add(slen) else {
-                            continue;
-                        };
-                        let Some(surface_bytes) = str_bytes.get(soff..end) else {
-                            continue;
-                        };
-                        f(
-                            len,
-                            LazyEntry {
-                                surface_offset: soff as u32,
-                                lid,
-                                rid,
-                                cost: rd_u16(entry, 4) as i16,
-                                surface_bytes,
-                            },
-                        );
+                    } else {
+                        for idx in range {
+                            let e = self.ent_at(b, idx);
+                            if usize::from(e.lid) >= self.dim || usize::from(e.rid) >= self.dim {
+                                continue;
+                            }
+                            let slen = e.slen as usize;
+                            let soff = e.soff as usize;
+                            let Some(end) = soff.checked_add(slen) else {
+                                continue;
+                            };
+                            let Some(surface_bytes) = str_bytes.get(soff..end) else {
+                                continue;
+                            };
+                            f(
+                                len,
+                                LazyEntry {
+                                    surface_offset: soff as u32,
+                                    lid: e.lid,
+                                    rid: e.rid,
+                                    cost: e.cost,
+                                    surface_bytes,
+                                },
+                            );
+                        }
                     }
                 }
             }
@@ -1546,19 +1741,19 @@ impl Dictionary {
             if let Some(range) = self.entry_range(v) {
                 for i in range {
                     let cur_cutoff = cutoff.get();
-                    let o = self.ent_off + i * ENTRY_LEN;
-                    let cost = rd_u16(b, o + 4) as i16;
+                    let e = self.ent_at(b, i);
+                    let cost = e.cost;
                     if cur_cutoff != i32::MAX && i64::from(cost) + floor >= i64::from(cur_cutoff) {
                         break;
                     }
-                    let lid = rd_u16(b, o);
-                    let rid = rd_u16(b, o + 2);
+                    let lid = e.lid;
+                    let rid = e.rid;
                     if usize::from(lid) >= self.dim || usize::from(rid) >= self.dim {
                         continue;
                     }
                     let get_surface = || {
-                        let slen = rd_u16(b, o + 6) as usize;
-                        let soff = rd_u32(b, o + 8) as usize;
+                        let slen = e.slen as usize;
+                        let soff = e.soff as usize;
                         let end = soff.checked_add(slen)?;
                         std::str::from_utf8(str_bytes.get(soff..end)?).ok()
                     };
@@ -1717,6 +1912,135 @@ pub fn build(
     write_dictionary(out, MAGIC, entries, pos_features, Some(matrix))
 }
 
+/// Builds a compact `SWDICT02` dictionary: 8-byte packed entries and a
+/// `u8` connection matrix dequantized as `conn_min + q * conn_step`.
+///
+/// Limits: `dim <= 1024`, word cost in `0..=8191`, surface bytes `<= 127`,
+/// string section `< 16 MiB`.
+pub fn build_v2(
+    out: &mut impl Write,
+    entries: Vec<SourceEntry>,
+    pos_features: &[String],
+    matrix_u8: &[u8],
+    conn_min: i32,
+    conn_step: f32,
+) -> io::Result<()> {
+    let dim = pos_features.len();
+    if dim == 0 || dim > V2_MAX_DIM {
+        return Err(invalid("SWDICT02: dim out of range"));
+    }
+    if matrix_u8.len() != dim * dim {
+        return Err(invalid("SWDICT02: matrix size does not match POS count"));
+    }
+    let mut entries = entries;
+    let unk_pos = pos_features
+        .iter()
+        .position(|f| f.starts_with("名詞,一般,"))
+        .unwrap_or(0);
+    let unk_id = u16::try_from(unk_pos).map_err(|_| invalid("unknown POS id out of range"))?;
+
+    entries.sort_by(|a, b| {
+        a.reading
+            .as_bytes()
+            .cmp(b.reading.as_bytes())
+            .then(a.cost.cmp(&b.cost))
+    });
+    entries.dedup_by(|a, b| {
+        a.reading == b.reading && a.surface == b.surface && a.lid == b.lid && a.rid == b.rid
+    });
+
+    let mut strings: Vec<u8> = Vec::new();
+    let mut string_ids: std::collections::HashMap<&str, u32> = Default::default();
+    let mut ent_bytes: Vec<u8> = Vec::with_capacity(entries.len() * ENTRY_LEN_V2);
+    let mut builder = fst::MapBuilder::memory();
+
+    let mut i = 0;
+    while i < entries.len() {
+        let mut j = i;
+        while j < entries.len() && entries[j].reading == entries[i].reading {
+            j += 1;
+        }
+        let count = j - i;
+        if count > 0xff_ffff {
+            return Err(invalid("too many homophones"));
+        }
+        builder
+            .insert(
+                entries[i].reading.as_bytes(),
+                ((i as u64) << 24) | count as u64,
+            )
+            .map_err(|e| invalid(&e.to_string()))?;
+        for e in &entries[i..j] {
+            let off = if let Some(&existing) = string_ids.get(e.surface.as_str()) {
+                existing
+            } else {
+                let o = u32::try_from(strings.len())
+                    .map_err(|_| invalid("dictionary strings too large"))?;
+                strings.extend_from_slice(e.surface.as_bytes());
+                string_ids.insert(e.surface.as_str(), o);
+                o
+            };
+            if off as usize >= V2_MAX_STRINGS {
+                return Err(invalid("SWDICT02: string section too large"));
+            }
+            let packed = pack_ent_v2(e)? | ((off as u64) << 40);
+            ent_bytes.extend_from_slice(&packed.to_le_bytes());
+        }
+        i = j;
+    }
+    let entry_count = entries.len();
+    drop(string_ids);
+    drop(entries);
+    let fst_bytes = builder.into_inner().map_err(|e| invalid(&e.to_string()))?;
+
+    let align = |x: usize| (x + 7) & !7;
+    let fst_off = HEADER_LEN_V2;
+    let ent_off = align(fst_off + fst_bytes.len());
+    let str_off = align(ent_off + ent_bytes.len());
+    let conn_off = align(str_off + strings.len());
+    let feat_off = conn_off + matrix_u8.len() + dim;
+    let mut header = Vec::with_capacity(HEADER_LEN_V2);
+    header.extend_from_slice(MAGIC_V2);
+    header.extend_from_slice(&(dim as u32).to_le_bytes());
+    header.extend_from_slice(&unk_id.to_le_bytes());
+    header.extend_from_slice(&0u16.to_le_bytes());
+    for v in [
+        fst_off,
+        fst_bytes.len(),
+        ent_off,
+        entry_count,
+        str_off,
+        strings.len(),
+        conn_off,
+        feat_off,
+    ] {
+        header.extend_from_slice(&(v as u64).to_le_bytes());
+    }
+    header.extend_from_slice(&conn_min.to_le_bytes());
+    header.extend_from_slice(&conn_step.to_le_bytes());
+    header.extend_from_slice(&0u64.to_le_bytes());
+    debug_assert_eq!(header.len(), HEADER_LEN_V2);
+    let mut features = Vec::new();
+    for f in pos_features {
+        let flen = u16::try_from(f.len()).map_err(|_| invalid("POS feature string too long"))?;
+        features.extend_from_slice(&flen.to_le_bytes());
+        features.extend_from_slice(f.as_bytes());
+    }
+
+    let mut writer = io::BufWriter::new(out);
+    writer.write_all(&header)?;
+    for section in [fst_bytes, ent_bytes, strings] {
+        writer.write_all(&section)?;
+        writer.write_all(&[0; 7][..align(section.len()) - section.len()])?;
+    }
+    writer.write_all(matrix_u8)?;
+    for f in pos_features {
+        writer.write_all(&[PosClass::classify(f) as u8])?;
+    }
+    writer.write_all(&features)?;
+    writer.flush()
+}
+
 fn write_dictionary(
     out: &mut impl Write,
     magic: &[u8; 8],
@@ -1846,14 +2170,12 @@ mod tests {
 
     #[test]
     fn compact_group_keeps_tie_order_and_special_surfaces() {
-        let entry = |lid: u16, rid: u16, cost: i16, len: u16, off: u32| {
-            let mut e = [0; ENTRY_LEN];
-            e[..2].copy_from_slice(&lid.to_le_bytes());
-            e[2..4].copy_from_slice(&rid.to_le_bytes());
-            e[4..6].copy_from_slice(&cost.to_le_bytes());
-            e[6..8].copy_from_slice(&len.to_le_bytes());
-            e[8..].copy_from_slice(&off.to_le_bytes());
-            e
+        let entry = |lid: u16, rid: u16, cost: i16, len: u16, off: u32| KEnt {
+            lid,
+            rid,
+            cost,
+            slen: len,
+            soff: off,
         };
         let all = [
             entry(1, 2, 30, 3, 0),
@@ -1863,8 +2185,7 @@ mod tests {
             entry(1, 2, 50, 6, 4),
             entry(3, 2, 10, 3, 5),
         ];
-        assert_eq!(&*compact_group(&all, &[0; 10]), &all[2..]);
-        assert_eq!(&*compact_group(&all, &[0; 3]), &all);
+        assert_eq!(&*compact_group(&all), &all[2..]);
     }
 
     #[test]
@@ -1911,5 +2232,86 @@ mod tests {
         };
         assert!(error.to_string().contains("old dictionary index version"));
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// SWDICT02 (compact 8-byte entries + u8 connection matrix) must give the
+    /// same lookups, surfaces, costs and (quantized) connection costs as the
+    /// classic SWDICT01 layout built from the very same entries.
+    #[test]
+    fn swdict02_matches_swdict01_on_the_same_entries() {
+        let features: Vec<String> = vec![
+            "名詞,一般,*,*,*,*,*".to_string(),
+            "動詞,自立,*,*,五段・カ行,基本形,*,*".to_string(),
+            "助詞,格助詞,*,*,*,*,*,*".to_string(),
+        ];
+        let entries = vec![
+            SourceEntry { reading: "かみ".into(), lid: 0, rid: 0, cost: 3000, surface: "紙".into() },
+            SourceEntry { reading: "かみ".into(), lid: 0, rid: 1, cost: 2500, surface: "神".into() },
+            SourceEntry { reading: "かみを".into(), lid: 2, rid: 2, cost: 3500, surface: "紙を".into() },
+            SourceEntry { reading: "のは".into(), lid: 1, rid: 0, cost: 4500, surface: "のは".into() },
+            SourceEntry { reading: "がみ".into(), lid: 0, rid: 2, cost: 4200, surface: "がみ".into() },
+        ];
+        let matrix: Vec<i16> = vec![0, 100, 200, 300, 400, 500, 600, 700, 800];
+        let min = i32::from(*matrix.iter().min().unwrap());
+        let max = i32::from(*matrix.iter().max().unwrap());
+        let step = (max - min) as f32 / 255.0;
+        let q: Vec<u8> = matrix
+            .iter()
+            .map(|&c| ((i32::from(c) - min) as f32 / step).round() as u8)
+            .collect();
+
+        let mut v1 = Vec::new();
+        build(&mut v1, entries.clone(), &features, &matrix).unwrap();
+        let mut v2 = Vec::new();
+        build_v2(&mut v2, entries, &features, &q, min, step).unwrap();
+        assert_eq!(&v1[..8], MAGIC);
+        assert_eq!(&v2[..8], MAGIC_V2);
+
+        let dir = std::env::temp_dir().join(format!(
+            "sweet-ime-swdict02-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p1 = dir.join("v1.dict");
+        let p2 = dir.join("v2.dict");
+        std::fs::write(&p1, &v1).unwrap();
+        std::fs::write(&p2, &v2).unwrap();
+        let d1 = Dictionary::open(&p1).unwrap();
+        let d2 = Dictionary::open(&p2).unwrap();
+        assert!(v2.len() < v1.len());
+        assert_eq!(d1.entry_count(), d2.entry_count());
+        assert_eq!(d1.pos_count(), d2.pos_count());
+        assert_eq!(d1.unknown_id(), d2.unknown_id());
+        for reading in ["かみ", "かみを", "のは", "がみ", "ない"] {
+            let a: Vec<_> = d1
+                .lookup(reading)
+                .into_iter()
+                .map(|e| (e.lid, e.rid, e.cost, e.surface.to_string()))
+                .collect();
+            let b: Vec<_> = d2
+                .lookup(reading)
+                .into_iter()
+                .map(|e| (e.lid, e.rid, e.cost, e.surface.to_string()))
+                .collect();
+            assert_eq!(a, b, "lookup mismatch for {reading}");
+        }
+        for rid in 0..3u16 {
+            for lid in 0..3u16 {
+                let (a, b) = (d1.connection(rid, lid), d2.connection(rid, lid));
+                // The u8 connection matrix quantizes to 256 levels, so a cost
+                // may differ by the rounding step (here < 4).
+                assert!(
+                    (a - b).abs() <= 2,
+                    "connection({rid},{lid}) mismatch: {a} vs {b}"
+                );
+            }
+            assert!((d1.row_min_connection(rid) - d2.row_min_connection(rid)).abs() <= 2);
+        }
+        for prefix in ["か", "かみ"] {
+            let a: Vec<String> = d1.predictive(prefix, 8).into_iter().map(|(s, _)| s).collect();
+            let b: Vec<String> = d2.predictive(prefix, 8).into_iter().map(|(s, _)| s).collect();
+            assert_eq!(a, b, "predictive mismatch for {prefix}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

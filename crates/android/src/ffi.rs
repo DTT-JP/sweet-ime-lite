@@ -9,8 +9,8 @@ use jni::{JNIEnv, JavaVM};
 use sweet_engine::{UserDictionary, alpha_feedback, user_dict::DEFAULT_POS};
 
 use super::{
-    Context, FIELD, cancel_refine, converter, feedback_debug, init, pack_zenz, refine,
-    refresh_converter, zenzlite_active,
+    Context, FIELD, cancel_refine, converter, feedback_debug, init, init_paths, pack_zenz,
+    refine, refresh_converter, zenzlite_active,
 };
 use crate::aquos::{AquosKeypad, InputMode, Layout};
 
@@ -771,6 +771,47 @@ pub extern "system" fn Java_io_github_sweetime_Native_zenzliteActive(
         refresh_converter();
         zenzlite_active()
     }) as jboolean
+}
+
+/// Runtime 「辞書・モデル切替」: applies a dictionary file and a model file
+/// right away (`modelPath` empty = no reranker). Returns U+001F-separated
+/// fields: `OK|FALLBACK|ERROR`, dict path, model path, `zl|none`, message.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_sweetime_Native_switchAssets(
+    mut env: JNIEnv,
+    _: JClass,
+    dict_path: JString,
+    model_path: JString,
+    files_dir: JString,
+) -> jstring {
+    let dict = to_string(&mut env, &dict_path);
+    let model = to_string(&mut env, &model_path);
+    let files = to_string(&mut env, &files_dir);
+    let status = guard(
+        "ERROR\u{1f}\u{1f}\u{1f}\u{1f}内部エラー".to_string(),
+        || {
+            if dict.trim().is_empty() {
+                return "ERROR\u{1f}\u{1f}\u{1f}\u{1f}辞書が指定されていません".to_string();
+            }
+            if files.trim().is_empty() {
+                return "ERROR\u{1f}\u{1f}\u{1f}\u{1f}保存先が指定されていません".to_string();
+            }
+            init_paths(&files);
+            let model = (!model.trim().is_empty()).then(|| PathBuf::from(&model));
+            crate::switch_assets(Path::new(&dict), model.as_deref())
+        },
+    );
+    to_java(&mut env, Some(status))
+}
+
+/// The active asset state: dict path, model path, `zl|none`, neural, zenzlite.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_sweetime_Native_assetsInfo(
+    mut env: JNIEnv,
+    _: JClass,
+) -> jstring {
+    let info = guard(String::new(), crate::assets_info);
+    to_java(&mut env, Some(info))
 }
 
 // ---- AQUOSケータイ3 keypad (ケータイ入力 / ポベル入力) ----

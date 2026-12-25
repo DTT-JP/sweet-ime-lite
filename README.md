@@ -23,11 +23,15 @@ AQUOSケータイ3（Snapdragon 210 / 1GB RAM / Android 8.1 Oreo・API 27 / `arm
   `1 2 3 4 5 6 7 8 9 * 0 #` は文字種メニューが閉じている間 100% 文字入力（`*`・`#` をメニューに奪わせない）。
 - **画面下の OS ソフトキー／中央決定キーに対応** — `SoftkeyBar.java` が AQUOS の OS ソフトキーバー
   （左=メール / 中=決定 / 右=インターネット）にラベルを反映。設定画面も 12 キーで行ジャンプ。
-- **軽量オンデバイス AI「ZenzLite v2」同梱** — 17.24 MB の POS 共クラスタ辞書＋12.79 MB の
-  IQ4_XS 量子化モデル（`zenz-v3.1-xsmall` 再パック）。辞書＋モデルで 30.03 MB、AJIMEE-Bench **70.5%**。
+- **軽量オンデバイス AI「ZenzLite v2」同梱（v3）** — 14.18 MB の SWDICT02 POS 共クラスタ辞書（`sw02_d7000_k1024r`）
+  ＋ 12.39 MB の IQ4_XS 量子化モデル（`v3_xsmall-iq4wte-p192`、n_positions 192）。辞書＋モデルで 26.57 MB、
+  AJIMEE-Bench **71.0%**（v2 比 −11.5% のサイズで +0.5 pt）。
+- **「辞書・モデル切替」** — ケータイ設定の [2] から、辞書（標準 d7000 / 軽量 d5500 / 超軽量 d4750）と
+  モデル（なし / 標準 xsmall p192 / 高精度 sweetzenz p384）を実行中に切り替えられます。
+  未取得のものは Hugging Face（`DTT-JP/sweet-ime-lite-assets`）から SHA-256 検証つきで取得、端末のファイルを読み込むことも可能。
 - **4×3 文字種メニュー**（11 モード）、**クイックメニュー**（左ソフト長押し）、
   **絵文字・記号ピッカー**（右ソフト）、**可変幅折り返しの候補グリッド**、**選択候補の仮表示**、画面回転対応。
-- **APK 約 34.6 MB**（旧構成 40.5 MB から削減）。
+- **APK 約 31 MB**（旧構成 34.6 MB から削減、高精度モデル 49.4 MB は APK に同梱せず任意ダウンロード）。
 
 ## 対応端末（実測前提）
 
@@ -86,7 +90,14 @@ AQUOSケータイ3 実機でのレイテンシ・RSS は未計測です。
 | フル辞書 + sweet-zenz v1.2 small (Q8) | 86.55 MB | 98.93 MB | 176/200 (88.0%) | 1.32% | 94.5% | 195.5 MiB |
 | コンパクト辞書 単体（旧 29.55 MB） | 29.55 MB | — | 98/200 (49.0%) | 7.34% | 78.0% | 33.9 MiB |
 | コンパクト辞書 + 旧 ZenzLite（PMI 表・廃止） | 29.55 MB | 6.43 MB | 81/200 (40.5%) | 9.02% | 78.0% | 41.6 MiB |
-| **ZenzLite v2（本 fork 同梱）: `d7000_k1024r` + `xsmall-iq4-wte4-p384`** | **17.24 MB** | **12.79 MB** | **141/200 (70.5%)** | **4.55%** | **83.0%** | **49.3–49.9 MiB** |
+| **ZenzLite v2（v2 出荷）: `d7000_k1024r` (SWDICT01) + `xsmall-iq4-wte4-p384`** | 17.24 MB | 12.79 MB | 141/200 (70.5%) | 4.55% | 83.0% | 49.3–49.9 MiB |
+| **ZenzLite v3（本 fork 同梱）: `sw02_d7000_k1024r` (SWDICT02) + `v3_xsmall-iq4wte-p192`** | **14.18 MB** | **12.39 MB** | **142/200 (71.0%)** | **4.53%** | **83.5%** | **46.5–46.9 MiB** |
+| v3 軽量辞書 `sw02_d5500_k1024r` + `v3_xsmall-iq4wte-p192` | 4.84 MB | 12.39 MB | 132/200 (66.0%) | 5.50% | 76.0% | 38.0 MiB |
+| v3 超軽量辞書 `sw02_d4750_k512` + `v3_xsmall-iq4wte-p192` | 2.17 MB | 12.39 MB | 114/200 (57.0%) | 8.84% | 63.5% | 34.0–34.8 MiB |
+| v3 高精度モデル `v3_sweetzenz-iq4wte-p384`（任意・49.4 MB）+ `sw02_d7000_k1024r` | 14.18 MB | 49.40 MB | 163/200 (81.5%) | 1.81% | 89.0% | 111.4 MiB |
+
+- v3 の数値は `zenzlite-v3/` の研究レポート（`REPORT_V3.md`、AJIMEE-Bench 200 件・同一ハーネス）による。
+  `SWDICT02` は u8 連接行列の量子化込みで SWDICT01 と 200 件の出力一致（0 件差）を確認。
 
 - 公式 `sweet-cli eval-ajimee` でも 141/200（70.50%）・MinCER 4.55% で一致。
   アプリ実コード経路の統合ベンチ（`ajimee_bench`）では VmHWM 50,732–51,176 kB（49.5–50.0 MiB）、
@@ -115,7 +126,7 @@ AQUOSケータイ3 実機でのレイテンシ・RSS は未計測です。
 ├── docs/                     # 設計・実測レポート・セットアップ手順（上流の設計文書も保持）
 ├── scripts/
 │   ├── build-aquos.sh        # AQUOSケータイ3 向け APK ビルド（Gradle 不使用）
-│   └── fetch-assets.sh       # 辞書・モデルの取得（GitHub Release assets-v1 / Hugging Face）
+│   └── fetch-assets.sh       # 辞書・モデルの取得（既定: Hugging Face）
 └── tools/                    # 自動検証ツール（JNI / API 27 / ソースガード / JVM テスト）
 ```
 
@@ -127,8 +138,8 @@ AQUOSケータイ3 実機でのレイテンシ・RSS は未計測です。
 - Android SDK: `platforms;android-36`、`platforms;android-27`、`build-tools;36.0.0`（`aapt2` / `d8` / `zipalign` / `apksigner`）
 - Android NDK r27c（`ndk;27.2.12479018`）
 - JDK 17 以上
-- 辞書とモデル（`bash scripts/fetch-assets.sh` で取得。既定は GitHub Release `assets-v1`、
-  `ASSETS_BASE_URL` を設定すれば Hugging Face 等から。詳細は [`ASSETS.md`](ASSETS.md)）
+- 辞書とモデル（`bash scripts/fetch-assets.sh` で取得。既定は Hugging Face。
+  詳細は [`data/README.md`](data/README.md)）
 
 ### 手順
 
@@ -138,24 +149,25 @@ export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018
 export JAVA_HOME=/usr/lib/jvm/temurin-17-jdk   # 環境に合わせて
 
 bash scripts/fetch-assets.sh    # data/system-aquos.dict + data/zenzlite.swz（SHA-256 検証つき）
-bash scripts/build-aquos.sh     # → build/aquos/out/SweetIME-AQUOS3-armv7a.apk + .sha256
+bash scripts/build-aquos.sh     # → build/aquos/out/SweetIME-Lite-v3-armv7a.apk + .sha256
 ```
 
 - 署名: `KEYSTORE_PATH` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD` を設定するとリリース鍵で署名します。
   未設定なら**デバッグ用キーストアを自動生成**して署名（PR・開発チェック用。リリースには使わない）。
-- 主な環境変数: `VERSION`（既定 `2.4.0-aquos3`）、`VERSION_CODE`（既定 `20400`）、`APK_NAME`、
+- 主な環境変数: `VERSION`（既定 `3.0.0-aquos3`）、`VERSION_CODE`（既定 `30000`）、`APK_NAME`、
   `WORK` / `OUT`（既定 `build/aquos/work`・`build/aquos/out`）、`ASSETS_VERIFY=0`（SHA-256 検証を省略）。
 
 ### テスト・検証（CI と同じもの）
 
 ```sh
 # 1. Rust ホストテスト（辞書・モデルが必要なテストは fetch-assets.sh 後に実行）
-cargo test -p sweet-android --lib     # 44 passed（aquos 19 件 + 既存 + zenzlite v2 2 件）
-cargo test -p sweet-engine --lib      # 201 passed
+cargo test -p sweet-android --lib     # 45 passed（aquos 19 件 + 既存 + zenzlite v3 2 件 + 辞書・モデル切替 1 件）
+cargo test -p sweet-engine --lib      # 202 passed（SWDICT01/SWDICT02 互換テスト含む）
 
 # 2. JVM ホストテスト＋ソースガード
 bash tools/aquos_keys_test.sh         # AquosKeysTest 141 checks + ガード
 bash tools/java_parser_test.sh        # ParserTest 88 checks
+bash tools/asset_catalog_test.sh      # AssetCatalogTest 107 checks（v3 プロファイル定義）
 
 # 3. APK ビルド後に .so / バイトコードを検証
 python3 tools/verify_jni.py . build/aquos/work/lib/armeabi-v7a/libsweet_android.so
@@ -171,7 +183,7 @@ python3 tools/verify_api27_guards.py build/aquos/work/classes "$ANDROID27" andro
 dev へ push               dev-release.yml  ───┤
 main への PR（dev のみ）    pr-main.yml      ───┼─▶ _android.yml（reusable）
 タグ v* を push / 手動     release.yml      ───┘     1. Android SDK / NDK / Rust
-                                                     2. scripts/fetch-assets.sh（assets-v1 / ASSETS_BASE_URL）
+                                                     2. scripts/fetch-assets.sh（既定: Hugging Face / ASSETS_BASE_URL）
                                                      3. cargo test（Rust）＋ JVM テスト＋ガード
                                                      4. scripts/build-aquos.sh（armv7 / API 27）
                                                      5. verify_jni / api27_verify / verify_api27_guards
@@ -187,15 +199,17 @@ main への PR（dev のみ）    pr-main.yml      ───┼─▶ _android.y
 | `dev-release.yml` | push → `dev` | 検証＋APK＋Pre-release | リリース鍵（無ければデバッグ鍵） | Pre-release `dev-<sha>` |
 | `release.yml` | tag `v*` push / `workflow_dispatch` | 検証＋リリースビルド＋GitHub Release | **リリース鍵必須** | `SweetIME-Android.apk` / `SweetIME-Lite-<version>-armv7a.zip` / `SHA256SUMS.txt` |
 
-**最初の一度だけ必要な設定**（リポジトリ作成・`git push`・Secrets 4 つ・`assets-v1` への辞書/モデル添付・
-アップデート参照先の確認）は [`docs/SECRETS_SETUP.md`](docs/SECRETS_SETUP.md) にまとめています。
+**最初の一度だけ必要な設定**（リポジトリ作成・`git push`・Secrets 4 つ・アップデート参照先の確認）は
+[`docs/SECRETS_SETUP.md`](docs/SECRETS_SETUP.md) にまとめています。
 
 ## インストール
 
 1. GitHub Releases から `SweetIME-Android.apk`（または ZIP を展開した APK）をダウンロードして端末で開く。
    `adb install -r SweetIME-Android.apk` でも可。
 2. **設定 → 言語と入力 → SweetIME Lite** を有効にして選択。
-3. 初回起動時に `filesDir` へ `system.dict`（17.2 MB）と `zenzlite.swz`（12.8 MB）がコピーされます。
+3. 初回起動時に `files/dicts/sw02_d7000_k1024r.dict`（14.2 MB）と `files/models/v3_xsmall-iq4wte-p192.swz`（12.4 MB）が
+   APK の `assets/` からコピーされます（v2 の `files/system.dict`・`files/zenzlite.swz` は自動削除）。
+   辞書とモデルは「ケータイ設定 → 2 辞書・モデル切替」で切り替えられます。
 
 - 上流 Sweet IME（`io.github.sweetime`）とはパッケージ名が別なので並存インストールできます。
 - 署名鍵が上流と異なるため、上流版への上書きインストールはできません。
@@ -226,9 +240,9 @@ main への PR（dev のみ）    pr-main.yml      ───┼─▶ _android.y
 | [`docs/DESIGN_AQUOS3.md`](docs/DESIGN_AQUOS3.md) | AQUOSケータイ3 fork の設計・キー配分・検証結果 |
 | [`docs/AJIMEE_RESULTS.md`](docs/AJIMEE_RESULTS.md) | AJIMEE-Bench 実測結果（5 構成＋診断） |
 | [`docs/ZENZLITE_V2_REPORT.md`](docs/ZENZLITE_V2_REPORT.md) | ZenzLite v2 研究開発レポート（71 構成の探索） |
-| [`docs/SECRETS_SETUP.md`](docs/SECRETS_SETUP.md) | 初期セットアップ（人の手が必要な手順だけ。GitHub Release `assets-v1` / Hugging Face 両対応） |
-| [`ASSETS.md`](ASSETS.md) | 辞書・モデルの SHA-256 と取得方法（Release `assets-v1` / Hugging Face `ASSETS_BASE_URL`） |
-| [`data/README.md`](data/README.md)・[`data/assets.json`](data/assets.json) | `data/` のファイル一覧・ハッシュ・置き場のメタデータ |
+| [`docs/SECRETS_SETUP.md`](docs/SECRETS_SETUP.md) | 初期セットアップ（人の手が必要な手順だけ） |
+| [`data/README.md`](data/README.md) | 辞書・モデルの SHA-256 と取得方法 |
+| [`data/assets.json`](data/assets.json) | `data/` のファイル一覧・ハッシュ・置き場のメタデータ |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md)・[`SECURITY.md`](SECURITY.md)・[`PRIVACY.md`](PRIVACY.md) | 貢献・セキュリティ・プライバシー（`DTT-JP/sweet-ime-lite` 宛て） |
 | [`docs/ADVANCED.md`](docs/ADVANCED.md) ほか | 上流 Sweet IME のドキュメント（設定・エンジン比較など。未変更部分あり） |
 
@@ -237,6 +251,6 @@ main への PR（dev のみ）    pr-main.yml      ───┼─▶ _android.y
 - 本リポジトリは [frost-1256/sweet-ime](https://github.com/frost-1256/sweet-ime)（MIT）の fork です。MIT ライセンスを
   [`LICENSE`](LICENSE) に保持しています。
 - 同梱データのライセンス表記は APK 内 `assets/licenses/` に同梱:
-  - `zenz.txt` — zenz-v3.1-xsmall（Miwa Keita、**CC BY-SA 4.0**）と本 fork の改変内容（IQ4_XS 化・wte 共有・wpe 384 行・SWZENZ02 化）
+  - `zenz.txt` — zenz-v3.1-xsmall（Miwa Keita、**CC BY-SA 4.0**）と本 fork の改変内容（IQ4_XS 化・wte 共有・wpe 192/384 行・SWZENZ02 化）
   - `mozc.txt` — Mozc OSS 辞書（Apache-2.0）と本 fork の変更（cost ≤ 7000 の 509,260 語、POS 共クラスタ 1,015）
   - `sudachidict.txt` / `gemoji.txt` / `emoji-data.txt` — 上流どおり
