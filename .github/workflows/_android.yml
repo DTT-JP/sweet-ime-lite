@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { ref: '${{ inputs.ref }}' }
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: '17' }
 
       # android-actions/setup-android は新しいランナー画像で `sdkmanager tools` が失敗するため使わない。
