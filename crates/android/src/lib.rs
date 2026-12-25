@@ -54,6 +54,10 @@ pub const SHIFTED: i32 = 0x4000_0000;
 const FIELD: char = '\u{1f}';
 const ITEM: char = '\u{1e}';
 
+/// Prefix predictions shown while composing on the AQUOS flip-phone panel
+/// (learning history > user dictionary > system dictionary, deduplicated).
+const AQUOS_SUGGESTION_LIMIT: usize = 12;
+
 static DICT_PATH: RwLock<Option<PathBuf>> = RwLock::new(None);
 
 /// Which reranker profile the app chose in the 「辞書・モデル切替」 screen.
@@ -491,6 +495,7 @@ impl Context {
     pub fn new() -> Self {
         let mut session = Session::new();
         session.options = paths::load_options();
+        session.suggestion_limit = AQUOS_SUGGESTION_LIMIT;
         Self {
             session,
             typed: Vec::new(),
@@ -742,6 +747,7 @@ impl Context {
     /// Reads the settings file again (the settings screen wrote it).
     pub fn reload_options(&mut self) {
         self.session.options = refresh_converter_with_options().unwrap_or_else(paths::load_options);
+        self.session.suggestion_limit = AQUOS_SUGGESTION_LIMIT;
         self.set_private(self.private_field);
     }
 
@@ -994,6 +1000,16 @@ mod tests {
         context.set_private(true);
         assert!(context.cloud_reading().is_none());
         assert!(context.apply_cloud("かおう", "(^^)").is_none());
+    }
+
+    /// The AQUOS Context raises the composing suggestion cap to 12 so
+    /// prefix predictions fill the flip-phone candidate strip (desktop 5).
+    #[test]
+    fn aquos_context_uses_twelve_suggestions() {
+        let c = Context::new();
+        assert_eq!(c.session.suggestion_limit, AQUOS_SUGGESTION_LIMIT);
+        assert_eq!(AQUOS_SUGGESTION_LIMIT, 12);
+        assert_eq!(sweet_engine::DEFAULT_SUGGESTION_LIMIT, 5);
     }
 
     #[test]

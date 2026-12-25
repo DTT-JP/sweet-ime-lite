@@ -232,6 +232,13 @@ assert 'live_blocked_by_low_load' in lib_rs
 engine_live = open(os.path.join(root, 'crates/engine/src/session/live.rs'), encoding='utf-8').read()
 assert 'live_low_load_skips' in engine_live and 'live_request_skipped' in engine_live
 assert 'pub use live::live_low_load_skips;' in open(os.path.join(root, 'crates/engine/src/session.rs'), encoding='utf-8').read()
+# v3.0.2: AQUOS prefix predictions (12 slots, learning > user dictionary > system)
+assert 'AQUOS_SUGGESTION_LIMIT: usize = 12' in lib_rs
+assert 'session.suggestion_limit = AQUOS_SUGGESTION_LIMIT' in lib_rs
+assert 'pub suggestion_limit: usize' in open(os.path.join(root, 'crates/engine/src/session.rs'), encoding='utf-8').read()
+assert 'let suggest = !restricted' in engine_live, 'private fields must not surface predictions'
+converter_rs = open(os.path.join(root, 'crates/engine/src/converter.rs'), encoding='utf-8').read()
+assert 'COMPLETION_CACHE_LIMIT: usize = 12' in converter_rs
 assert 'Native_liveLowLoadBlocked' in open(os.path.join(root, 'crates/android/src/ffi.rs'), encoding='utf-8').read()
 # apply_live now reports the honest ZL-active snapshot even when text is unchanged
 assert 'Some(self.snapshot())' in lib_rs

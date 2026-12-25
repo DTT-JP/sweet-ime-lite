@@ -268,6 +268,9 @@ struct Completion {
 const COMPLETION_SETS: usize = 512;
 const COMPLETION_WAYS: usize = 4;
 const COMPLETION_SLOTS: usize = COMPLETION_SETS * COMPLETION_WAYS;
+/// Longest completion list the cache stores and answers: covers both the
+/// 5-slot desktop suggestions and the 12-slot AQUOS candidate strip.
+const COMPLETION_CACHE_LIMIT: usize = 12;
 const PREFIX_BUCKET_SETS: usize = 32;
 const PREFIX_BUCKET_WAYS: usize = 4;
 const PREFIX_BUCKET_SLOTS: usize = PREFIX_BUCKET_SETS * PREFIX_BUCKET_WAYS;
@@ -773,7 +776,7 @@ impl Converter {
         if out.len() >= n {
             return out;
         }
-        let cache = if n == 5 && !self.private_mode() {
+        let cache = if n <= COMPLETION_CACHE_LIMIT && !self.private_mode() {
             completion_key(prefix, previous)
         } else {
             None
@@ -819,7 +822,7 @@ impl Converter {
                 table.buckets[b_base..=b_base + end].rotate_right(1);
                 let sys_words = {
                     let bucket = table.buckets[b_base].as_ref().unwrap();
-                    self.score_prefix_bucket(&bucket.entries, previous, n)
+                    self.score_prefix_bucket(&bucket.entries, previous, COMPLETION_CACHE_LIMIT)
                 };
                 for surface in &sys_words {
                     if out.len() >= n {
@@ -853,7 +856,13 @@ impl Converter {
                 }
             }
         }
-        let sys_need = if cache.is_some() { n } else { n - out.len() };
+        // With the cache, always compute and store the full cached list so a
+        // later request with a different n (5 desktop, 12 AQUOS) can reuse it.
+        let sys_need = if cache.is_some() {
+            COMPLETION_CACHE_LIMIT
+        } else {
+            n - out.len()
+        };
         let mut new_bucket: Option<(u64, Box<[PrefixEntry]>)> = None;
         let sys_words = if build_bucket {
             let entries = self.collect_prefix_bucket(prefix, sys_need);

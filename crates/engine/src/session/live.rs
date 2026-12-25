@@ -11,7 +11,6 @@ use super::{
     Composing, KANA_TYPO_MARGIN, MIN_KANA_TYPO_KEYS, Session, explicit_spelling_overrides,
 };
 
-const SUGGESTION_LIMIT: usize = 5;
 const SYMBOL_SUGGESTIONS: usize = 2;
 const TYPO_SUGGESTION_BUDGET: Duration = Duration::from_millis(4);
 const TYPO_REPLACEMENT_MARGIN: i32 = 1000;
@@ -263,6 +262,7 @@ impl Session {
     /// Recomputes live conversion and suggestions after a composing edit.
     pub(super) fn refresh(&mut self, conv: &dyn ConverterApi) {
         let restricted = self.is_restricted();
+        let limit = self.suggestion_limit.max(1);
         let c = &mut self.comp;
         let previous_typo = c.live_typo.take();
         let prev_live = c.live.take();
@@ -299,7 +299,10 @@ impl Session {
         } else {
             2
         };
-        let suggest = self.options.suggestions
+        // Restricted fields (password / private tab) and private mode must
+        // never surface learned history or user dictionary predictions.
+        let suggest = !restricted
+            && self.options.suggestions
             && c.after.is_empty()
             && settled.chars().count() >= min_suggest_chars;
         let unresolved = typo::has_unresolved_romaji(&settled);
@@ -324,7 +327,7 @@ impl Session {
                     &settled,
                     live_ctx,
                     min_step_cost,
-                    if suggest { SUGGESTION_LIMIT } else { 0 },
+                    if suggest { limit } else { 0 },
                     min_suggest_chars,
                 );
                 preconverted_settled = converted;
@@ -527,7 +530,7 @@ impl Session {
                 && let Some(best) = conv.convert(&settled, &[], 1).into_iter().next()
             {
                 let surface = best.surface();
-                if surface != shown && c.suggestions.len() < SUGGESTION_LIMIT {
+                if surface != shown && c.suggestions.len() < limit {
                     c.suggestions.push(surface);
                 }
                 live_best = Some(best);
@@ -539,11 +542,11 @@ impl Session {
                     .filter(|&symbol| symbol != shown)
                     // Symbol readings include common words (かける, ばつ), so
                     // leave room for predictions; conversion lists all symbols.
-                    .take(SYMBOL_SUGGESTIONS.min(SUGGESTION_LIMIT - c.suggestions.len()))
+                    .take(SYMBOL_SUGGESTIONS.min(limit - c.suggestions.len()))
                     .map(str::to_owned),
             );
             if let Some(fix) = correction.filter(|fix| fix.surface != shown)
-                && c.suggestions.len() < SUGGESTION_LIMIT
+                && c.suggestions.len() < limit
             {
                 c.suggestions.push(fix.surface.clone());
                 c.typo_suggestion = Some(fix);
@@ -562,13 +565,13 @@ impl Session {
             } else {
                 conv.predict_with_conversion(
                     reading,
-                    SUGGESTION_LIMIT,
+                    limit,
                     live_best.as_ref(),
                     min_suggest_chars,
                 )
             };
             for suggestion in predicted {
-                if c.suggestions.len() == SUGGESTION_LIMIT {
+                if c.suggestions.len() == limit {
                     break;
                 }
                 if suggestion != shown && !c.suggestions.contains(&suggestion) {
@@ -580,13 +583,13 @@ impl Session {
             // so the suggestion list stays visible for any settled reading.
             if self.options.always_show_suggestions
                 && !reading.is_empty()
-                && c.suggestions.len() < SUGGESTION_LIMIT
+                && c.suggestions.len() < limit
             {
-                for candidate in conv.convert(reading, &[], SUGGESTION_LIMIT) {
+                for candidate in conv.convert(reading, &[], limit) {
                     let surface = candidate.surface();
                     if surface != shown && !c.suggestions.contains(&surface) {
                         c.suggestions.push(surface);
-                        if c.suggestions.len() == SUGGESTION_LIMIT {
+                        if c.suggestions.len() == limit {
                             break;
                         }
                     }
@@ -604,7 +607,7 @@ impl Session {
                 && shown != reading
                 && !c.suggestions.iter().any(|s| s == reading)
             {
-                if c.suggestions.len() >= SUGGESTION_LIMIT {
+                if c.suggestions.len() >= limit {
                     c.suggestions.pop();
                 }
                 c.suggestions.push(reading.to_string());
@@ -768,6 +771,136 @@ mod tests {
         });
         assert!(!s.apply_live("きょう", "今日"));
         assert_eq!(s.comp.live.as_ref().unwrap().surface, "今日は");
+    }
+
+    /// AQUOS fork: composing suggestions pull prefix predictions ordered
+    /// learning history > user dictionary > system dictionary, deduplicated,
+    /// capped at the session suggestion_limit (desktop 5, AQUOS 12), and
+    /// restricted/private fields never surface learned history.
+    #[test]
+    fn aquos_prefix_predictions_order_learning_user_system_and_limit() {
+        use crate::dict::SourceEntry;
+        let dir = std::env::temp_dir().join(format!(
+            "sweet-ime-aquos-predictions-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut entries = vec![SourceEntry {
+            reading: "きょう".into(),
+            lid: 0,
+            rid: 0,
+            cost: 1000,
+            surface: "今日".into(),
+        }];
+        let longer = [
+            ("きょうかい", "境界"),
+            ("きょうしつ", "教室"),
+            ("きょうだい", "兄弟"),
+            ("きょうと", "京都"),
+            ("きょうみ", "興味"),
+            ("きょうりょく", "協力"),
+            ("きょうそう", "競争"),
+            ("きょうよう", "教養"),
+            ("きょうちょう", "強調"),
+            ("きょうれつ", "強烈"),
+            ("きょうかしょ", "教科書"),
+            ("きょうぐう", "境遇"),
+            ("きょうこ", "強化"),
+            ("きょうふ", "恐怖"),
+        ];
+        for (i, (reading, surface)) in longer.iter().enumerate() {
+            entries.push(SourceEntry {
+                reading: (*reading).into(),
+                lid: 0,
+                rid: 0,
+                cost: 1200 + i as i16 * 10,
+                surface: (*surface).into(),
+            });
+        }
+        let mut bytes = Vec::new();
+        crate::dict::build(
+            &mut bytes,
+            entries,
+            &["名詞,一般,*,*,*,*,*".into()],
+            &[0i16],
+        )
+        .unwrap();
+        let p = dir.join("tiny.dict");
+        std::fs::write(&p, bytes).unwrap();
+        let dict = crate::Dictionary::open(&p).unwrap();
+        let unk = dict.unknown_id();
+        let mut history = crate::UserHistory::new();
+        history.learn("きょう", "今日の特別な候補", unk, unk);
+        let mut user = crate::UserDictionary::new();
+        user.add("きょう", "京様式", "名詞", "").unwrap();
+        let conv = crate::Converter::new(dict)
+            .with_history(history)
+            .with_user_dict(user);
+
+        // Desktop default: 5 suggestions, learning first then user dictionary.
+        let default_preds = conv.predict("きょ", crate::DEFAULT_SUGGESTION_LIMIT);
+        assert_eq!(default_preds.len(), 5, "{default_preds:?}");
+        assert_eq!(default_preds[0], "今日の特別な候補");
+        assert_eq!(default_preds[1], "京様式");
+
+        let mut session = crate::Session::new();
+        session.options.live_conversion = false;
+        session.options.suggestions = true;
+        session.suggestion_limit = 12;
+        assert!(session.handle(&conv, crate::Key::Char('き')));
+        assert!(session.handle(&conv, crate::Key::Char('ょ')));
+        let list = session.candidates().expect("suggestion list");
+        assert_eq!(list.kind, crate::ListKind::Suggestion);
+        assert_eq!(list.items.len(), 12, "{:?}", list.items);
+        let learned = list
+            .items
+            .iter()
+            .position(|s| s == "今日の特別な候補")
+            .expect("learned prediction first page");
+        let user_pos = list
+            .items
+            .iter()
+            .position(|s| s == "京様式")
+            .expect("user dictionary prediction");
+        let system_pos = list
+            .items
+            .iter()
+            .position(|s| s == "今日")
+            .expect("system dictionary prediction");
+        assert_eq!(learned, 0, "{:?}", list.items);
+        assert!(learned < user_pos && user_pos < system_pos, "{:?}", list.items);
+        let unique: std::collections::HashSet<_> = list.items.iter().collect();
+        assert_eq!(unique.len(), list.items.len(), "duplicates: {:?}", list.items);
+        assert!(list.items.len() > default_preds.len());
+
+        // Cached and fresh scans agree for both limits (5 and 12).
+        assert_eq!(conv.predict("きょ", 5), default_preds);
+        assert_eq!(conv.predict("きょ", 12).len(), 12);
+
+        // A private field (password / secret tab) suppresses predictions
+        // entirely, so learned history and the user dictionary never surface.
+        let mut private = crate::Session::new();
+        private.options.live_conversion = false;
+        private.options.suggestions = true;
+        private.suggestion_limit = 12;
+        private.private = true;
+        private.handle(&conv, crate::Key::Char('き'));
+        private.handle(&conv, crate::Key::Char('ょ'));
+        assert!(private.candidates().is_none());
+        assert!(!private.preedit().text.contains("今日の特別な候補"));
+
+        // Private mode setting also stops predictions from being shown.
+        let mut pm = crate::Session::new();
+        pm.options.live_conversion = false;
+        pm.options.suggestions = true;
+        pm.options.private_mode = true;
+        pm.suggestion_limit = 12;
+        pm.handle(&conv, crate::Key::Char('き'));
+        pm.handle(&conv, crate::Key::Char('ょ'));
+        assert!(pm.candidates().is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn conv(segs: &[(&str, &str)]) -> Conversion {
