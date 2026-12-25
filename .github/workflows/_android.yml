@@ -47,7 +47,7 @@ jobs:
           targets: armv7-linux-androideabi
       - uses: Swatinem/rust-cache@v2
 
-      - name: Fetch dictionary and ZenzLite model (v3: sw02_d7000_k1024r.dict + v3_xsmall-iq4wte-p192.swz)
+      - name: "Fetch dictionary and ZenzLite model (v3: sw02_d7000_k1024r.dict + v3_xsmall-iq4wte-p192.swz)"
         env:
           GITHUB_TOKEN: ${{ github.token }}
           # 未設定なら GitHub Release assets-v1（DTT-JP/sweet-ime-lite）から取得。

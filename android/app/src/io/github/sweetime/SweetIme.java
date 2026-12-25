@@ -457,7 +457,8 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
                 boolean ok = Native.init(sel.dict.getAbsolutePath(), getFilesDir().getAbsolutePath());
                 if (ok) {
                     String status = Native.switchAssets(sel.dict.getAbsolutePath(),
-                            sel.model == null ? "" : sel.model.getAbsolutePath());
+                            sel.model == null ? "" : sel.model.getAbsolutePath(),
+                            getFilesDir().getAbsolutePath());
                     Log.i(TAG, "assets: " + status);
                 }
                 Log.i(TAG, "dictionary loaded: " + ok);

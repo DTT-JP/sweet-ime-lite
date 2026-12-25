@@ -1326,19 +1326,24 @@ public final class SettingsActivity extends Activity {
     private void downloadAssetProfile(AssetCatalog.Profile p) {
         if (assetBusy) return;
         assetBusy = true;
-        setAssetStatus(p.title + " を取得中…");
+        setAssetStatus(p.title + " を準備中…");
         new Thread(() -> {
-            final String err = AssetStore.downloadProfile(getApplicationContext(), p,
-                    (percent, line) -> main.post(() -> setAssetStatus(p.title + ": " + line)));
+            final android.content.Context app = getApplicationContext();
+            String err = AssetStore.ensureBundled(app);
+            if (err == null && !AssetStore.isAvailable(app, p)) {
+                err = AssetStore.downloadProfile(app, p,
+                        (percent, line) -> main.post(() -> setAssetStatus(p.title + ": " + line)));
+            }
+            final String result = err;
             main.post(() -> {
                 assetBusy = false;
-                if (err != null) {
-                    setAssetStatus("取得できませんでした: " + err);
-                    Toast.makeText(this, err, Toast.LENGTH_LONG).show();
+                if (result != null) {
+                    setAssetStatus("準備できませんでした: " + result);
+                    Toast.makeText(this, result, Toast.LENGTH_LONG).show();
                     reloadAssetsPage();
                     return;
                 }
-                setAssetStatus(p.title + " を取得しました。切り替えます…");
+                setAssetStatus(p.title + " を準備しました。切り替えます…");
                 String dictId = p.isDict() ? p.id : AssetStore.activeDictId(this);
                 String modelId = p.isDict() ? AssetStore.activeModelId(this) : p.id;
                 applyAssetSelection(dictId, modelId);

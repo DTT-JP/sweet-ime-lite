@@ -264,6 +264,9 @@ final class AssetStore {
      *         becomes 「なし」.
      */
     static String applySelection(Context c, String dictId, String modelId) {
+        String bundledError = ensureBundled(c);
+        if (bundledError != null) return bundledError;
+
         String note = "";
         File dict = resolveDict(c, dictId);
         if (dict == null) {
@@ -294,7 +297,8 @@ final class AssetStore {
             }
         }
         String status = Native.switchAssets(
-                dict.getAbsolutePath(), model == null ? "" : model.getAbsolutePath());
+                dict.getAbsolutePath(), model == null ? "" : model.getAbsolutePath(),
+                c.getFilesDir().getAbsolutePath());
         if (status == null) return "切替に失敗しました（応答なし）";
         String[] f = status.split("\u001f", -1);
         String result = f[0];
