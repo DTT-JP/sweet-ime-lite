@@ -118,12 +118,14 @@ fn bundled_engine_ha_ba_pa_cycle_both_fast_and_slow() {
     assert_eq!(o.action, Action::Tick);
     assert_eq!(o.pending, "");
     assert_eq!(ctx.reading_kana().as_deref(), Some("ぱ"));
-    // Slow: `*` after the timeout is a noop and Java cycles the reading
-    // (ぱ → は → ば) with Backspace + re-feed, as aquosCycleLastVariant does.
+    // Slow: `*` after the timeout is the ケータイ 改行 action (S-Shoin), and
+    // Java's aquosStarKey first cycles the committed convertible character
+    // before the cursor (ぱ → は → ば) with Backspace + re-feed, as
+    // aquosCycleLastVariant does, so no Enter is sent when that succeeds.
     for expected in ["は", "ば"] {
         now += 100;
         let o = kp.key(KEY_STAR, now);
-        assert_eq!((o.action, o.consumed, o.pending.as_str()), (Action::Noop, true, ""));
+        assert_eq!((o.action, o.consumed, o.pending.as_str()), (Action::Enter, true, ""));
         let reading = ctx.reading_kana().expect("composing reading");
         let unit: String = reading.chars().last().unwrap().to_string();
         let next = cycle_char_variant(&unit, true).expect("variant").text;

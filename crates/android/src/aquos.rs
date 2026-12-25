@@ -27,14 +27,28 @@
 //! # Finalized keymap
 //!
 //! * **`1 2 3 4 5 6 7 8 9 * 0 #` are 100 % text input while the 12-key
-//!   character-type menu is closed.** `*` cycles voiced/semi-voiced/small
-//!   variants (and letter case), `#` cycles backwards or types a punctuation
-//!   helper (`。` / space). Neither key is ever stolen for Shift or menus.
-//!   When the auto-commit timeout has already fixed the pending character,
-//!   the Java side falls back to [`cycle_char_variant`] on the character
-//!   before the cursor (`は` … pause … `*` → `ば` → `ぱ` → `は`), and the same
-//!   helper cycles half-width kana with combining marks (`ﾊ` → `ﾊ\u{ff9e}` →
-//!   `ﾊ\u{ff9f}` → `ﾊ`).
+//!   character-type menu is closed.** S-Shoin measured rules (2026-12-25):
+//!   - `*` cycles voiced/semi-voiced/small variants (and letter case):
+//!     `は → ば → ぱ → は`, `つ → っ → づ → つ`. With nothing pending in
+//!     ケータイ入力 it is 改行 (Enter) when there is no convertible character
+//!     before the cursor; in ポケベル入力 a leading `*` does nothing. When the
+//!     auto-commit timeout has already fixed the character, the Java side
+//!     falls back to [`cycle_char_variant`] on the character before the cursor
+//!     (`は` … pause … `*` → `ば` → `ぱ` → `は`), and the same helper cycles
+//!     half-width kana with combining marks (`ﾊ` → `ﾊ\u{ff9e}` → `ﾊ\u{ff9f}` → `ﾊ`).
+//!   - `#` in ケータイ入力 is the punctuation loop `、` `。` `？` `！` `・` `　`
+//!     ([`PUNCT_CYCLE`]; continuous taps advance and loop back to `、`). In
+//!     ポケベル入力 `#` does nothing (`*` / `#` are never symbols in ポケベル).
+//!   Neither key is ever stolen for Shift or menus.
+//! * **ポケベル入力 (2-touch)** uses the exact S-Shoin measured 10×10 matrix
+//!   ([`PAGER_ROWS`]): rows 1〜5 / 7 / 9 → kana, row 6 / 7 / 8 → full-width
+//!   Latin, symbols and emoji, rows 9 / 0 → full-width digits, `04` → `゛`,
+//!   `05` → `゜` (the spacing voiced / semi-voiced marks emitted directly as
+//!   characters, not combined with the previous kana), and `80` emits nothing.
+//!   Every ASCII-looking letter, digit or symbol is FULL-WIDTH.
+//! * **ケータイ入力 (multi-tap)** digit loops follow S-Shoin: `4` loops
+//!   `たちつてとっ`, `8` loops `やゆよゃゅょ`, `0` loops `わをんゎー〜　`;
+//!   `1 2 3 5 6 7 9` keep their plain kana rows.
 //! * **Idle (no pending character, not composing):**
 //!   - Left soft (メール / F1=131) short press → open the 12-key character-type menu.
 //!     Long press (>= 600 ms) → open the IME quick menu (Java side).
@@ -350,11 +364,68 @@ impl InputMode {
     }
 }
 
-/// One 12-key group (1..=9, 0): あいうえお, かきくけこ, ...
+/// ケータイ入力 (multi-tap) hiragana rows, key 0..9 in phone order.
+/// S-Shoin measured loops (2026-12-25):
+/// - `4`: たちつてとっ
+/// - `8`: やゆよゃゅょ
+/// - `0`: わをんゎー〜　 (full-width space last)
+/// - `1 2 3 5 6 7 9`: plain rows (あいうえお, かきくけこ, ...).
 static HIRAGANA_ROWS: [&str; 10] = [
-    "わをんー", "あいうえお", "かきくけこ", "さしすせそ", "たちつてと", "なにぬねの",
-    "はひふへほ", "まみむめも", "やゆよ", "らりるれろ",
+    "わをんゎー〜　", "あいうえお", "かきくけこ", "さしすせそ", "たちつてとっ", "なにぬねの",
+    "はひふへほ", "まみむめも", "やゆよゃゅょ", "らりるれろ",
 ];
+
+/// ケータイ入力 `#` punctuation loop (continuous taps, then loops back to `、`):
+/// `#` → 、, `##` → 。, `###` → ？, `####` → ！, `#####` → ・,
+/// `######` → 　 (full-width space), `#######` → 、 …
+pub const PUNCT_CYCLE: [&str; 6] = ["、", "。", "？", "！", "・", "　"];
+
+/// S-Shoin measured ポケベル (2-touch) 10×10 matrix.
+///
+/// Row = first digit, and every row lists its ten columns in phone order
+/// `1 2 3 4 5 6 7 8 9 0` (the same order as [`JUMP_LABELS`]). Every
+/// ASCII-looking letter, digit and symbol is FULL-WIDTH.
+///
+/// |   | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 0 |
+/// |---|---|---|---|---|---|---|---|---|---|---|
+/// | 0 | わ | を | ん | ゛ | ゜ | ６ | ７ | ８ | ９ | ０ |
+/// | 1 | あ | い | う | え | お | Ａ | Ｂ | Ｃ | Ｄ | Ｅ |
+/// | 2 | か | き | く | け | こ | Ｆ | Ｇ | Ｈ | Ｉ | Ｊ |
+/// | 3 | さ | し | す | せ | そ | Ｋ | Ｌ | Ｍ | Ｎ | Ｏ |
+/// | 4 | た | ち | つ | て | と | Ｐ | Ｑ | Ｒ | Ｓ | Ｔ |
+/// | 5 | な | に | ぬ | ね | の | Ｕ | Ｖ | Ｗ | Ｘ | Ｙ |
+/// | 6 | は | ひ | ふ | へ | ほ | Ｚ | ？ | ！ | ー | ／ |
+/// | 7 | ま | み | む | め | も | ￥ | ＆ | ⌚ | ☎ | ☕ |
+/// | 8 | や | （ | ゆ | ） | よ | ＊ | ＃ | ＿ | ♥ | （無） |
+/// | 9 | ら | り | る | れ | ろ | １ | ２ | ３ | ４ | ５ |
+///
+/// `'\0'` marks an empty cell: `80` emits nothing. `04` / `05` emit the
+/// spacing marks `゛` (U+309B) / `゜` (U+309C) directly as characters (they are
+/// not combined with the previous kana).
+pub static PAGER_ROWS: [&str; 10] = [
+    "わをん゛゜６７８９０",
+    "あいうえおＡＢＣＤＥ",
+    "かきくけこＦＧＨＩＪ",
+    "さしすせそＫＬＭＮＯ",
+    "たちつてとＰＱＲＳＴ",
+    "なにぬねのＵＶＷＸＹ",
+    "はひふへほＺ？！ー／",
+    "まみむめも￥＆⌚☎☕",
+    "や（ゆ）よ＊＃＿♥\0",
+    "らりるれろ１２３４５",
+];
+
+/// Cell of the S-Shoin ポケベル matrix for the two-touch code `first` →
+/// `second` (digits 1..=9, 0). `None` for the empty `80` cell.
+fn pager_cell(first: u8, second: u8) -> Option<char> {
+    let row = PAGER_ROWS[(first % 10) as usize];
+    // Stored in phone order 1..9, 0: digit 0 is the 10th column (index 9).
+    let col = if second == 0 { 9 } else { (second % 10) as usize - 1 };
+    let ch = row.chars().nth(col)?;
+    if ch == '\0' { None } else { Some(ch) }
+}
+/// ケータイ入力 katakana rows (アイウ mode; unchanged by the 2026-12-25 S-Shoin
+/// measurement, which covered かな/あ漢 hiragana only).
 static KATAKANA_ROWS: [&str; 10] = [
     "ワヲンー", "アイウエオ", "カキクケコ", "サシスセソ", "タチツテト", "ナニヌネノ",
     "ハヒフヘホ", "マミムメモ", "ヤユヨ", "ラリルレロ",
@@ -430,7 +501,11 @@ fn variants_of(base: char) -> Option<&'static [&'static str]> {
         'そ' => &["そ", "ぞ"],
         'た' => &["た", "だ"],
         'ち' => &["ち", "ぢ"],
-        'つ' => &["つ", "づ", "っ"],
+        'つ' => &["つ", "っ", "づ"],
+        // S-Shoin `*` order for つ: つ → っ → づ → つ. The variant spellings
+        // also continue the cycle when they are the pending base.
+        'っ' => &["っ", "づ", "つ"],
+        'づ' => &["づ", "つ", "っ"],
         'て' => &["て", "で"],
         'と' => &["と", "ど"],
         'は' => &["は", "ば", "ぱ"],
@@ -460,7 +535,9 @@ fn variants_of(base: char) -> Option<&'static [&'static str]> {
         'ソ' => &["ソ", "ゾ"],
         'タ' => &["タ", "ダ"],
         'チ' => &["チ", "ヂ"],
-        'ツ' => &["ツ", "ヅ", "ッ"],
+        'ツ' => &["ツ", "ッ", "ヅ"],
+        'ッ' => &["ッ", "ヅ", "ツ"],
+        'ヅ' => &["ヅ", "ツ", "ッ"],
         'テ' => &["テ", "デ"],
         'ト' => &["ト", "ド"],
         'ハ' => &["ハ", "バ", "パ"],
@@ -490,7 +567,8 @@ fn variants_of(base: char) -> Option<&'static [&'static str]> {
         'ｿ' => &["ｿ", "ｿ\u{ff9e}"],
         'ﾀ' => &["ﾀ", "ﾀ\u{ff9e}"],
         'ﾁ' => &["ﾁ", "ﾁ\u{ff9e}"],
-        'ﾂ' => &["ﾂ", "ﾂ\u{ff9e}", "ｯ"],
+        'ﾂ' => &["ﾂ", "ｯ", "ﾂ\u{ff9e}"],
+        'ｯ' => &["ｯ", "ﾂ\u{ff9e}", "ﾂ"],
         'ﾃ' => &["ﾃ", "ﾃ\u{ff9e}"],
         'ﾄ' => &["ﾄ", "ﾄ\u{ff9e}"],
         'ﾊ' => &["ﾊ", "ﾊ\u{ff9e}", "ﾊ\u{ff9f}"],
@@ -680,9 +758,12 @@ enum Pending {
     Keta { digit: u8, index: usize, variant: usize, shifted: bool },
     /// ポベル入力: first digit stored, waiting for the second.
     PagerFirst { first: u8 },
-    /// ポベル入力: a character resolved; `*` / `#` can still cycle its
-    /// variant. Also used for the `#` punctuation helper.
+    /// ポベル入力: a character resolved; `*` can still cycle its
+    /// variant.
     PagerChar { base: char, variant: usize, shifted: bool },
+    /// ケータイ入力 `#`: punctuation loop character
+    /// ([`PUNCT_CYCLE`] at `index`), replaced by further `#` taps.
+    Punct { index: usize },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -715,6 +796,8 @@ pub enum Action {
     ClearAll,
     /// The key layout changed (or was cycled to Off).
     Layout,
+    /// ケータイ入力 `*` with no convertible target: newline / Enter.
+    Enter,
     /// The auto-commit timer fired.
     Tick,
     /// Consumed without another effect (e.g. `*` with nothing pending).
@@ -740,6 +823,7 @@ impl Action {
             Action::EmojiPicker => "emoji",
             Action::ClearAll => "clear_all",
             Action::Layout => "layout",
+            Action::Enter => "enter",
             Action::Tick => "tick",
             Action::Noop => "noop",
             Action::Pass => "pass",
@@ -875,6 +959,9 @@ impl AquosKeypad {
                 let text = variant_text(base, variant);
                 Some(if shifted { shift_text(&text) } else { text })
             }
+            Pending::Punct { index } => {
+                Some(PUNCT_CYCLE[index % PUNCT_CYCLE.len()].to_string())
+            }
             Pending::PagerFirst { .. } => None,
         }
     }
@@ -882,7 +969,9 @@ impl AquosKeypad {
     fn pending_display(&self) -> String {
         match self.pending {
             None => String::new(),
-            Some(p @ Pending::Keta { .. }) | Some(p @ Pending::PagerChar { .. }) => {
+            Some(p @ Pending::Keta { .. })
+            | Some(p @ Pending::PagerChar { .. })
+            | Some(p @ Pending::Punct { .. }) => {
                 self.current_text(p).unwrap_or_default()
             }
             Some(Pending::PagerFirst { first }) => format!("{first}…"),
@@ -1197,9 +1286,17 @@ impl AquosKeypad {
     }
 
     /// `*`: cycle voiced / semi-voiced / small variants (or letter case).
+    ///
+    /// S-Shoin measured rules:
+    /// - Pending convertible character: `は → ば → ぱ → は`, `つ → っ → づ → つ`.
+    /// - Nothing pending in ケータイ入力: 改行 (Enter) (`Action::Enter`); the
+    ///   Java side still tries a committed convertible character before the
+    ///   cursor first.
+    /// - Nothing pending (or only a `#` punctuation pending) in ポケベル入力:
+    ///   consumed no-op (leading `*` does nothing in ポケベル).
     fn star(&mut self) -> Outcome {
         match self.pending {
-            None | Some(Pending::PagerFirst { .. }) => self.swallow(),
+            None | Some(Pending::PagerFirst { .. }) => self.star_idle(),
             Some(Pending::Keta { digit, index, variant, shifted }) => {
                 let Some(base) = row_chars(self.mode, digit).chars().nth(index) else {
                     return self.swallow();
@@ -1217,54 +1314,52 @@ impl AquosKeypad {
                 let text = self.current_text(self.pending.unwrap()).unwrap_or_default();
                 self.outcome(Action::Replace, text, String::new(), true)
             }
+            // Punctuation is not a convertible target.
+            Some(Pending::Punct { .. }) => self.star_idle(),
         }
     }
 
-    /// `#`: reverse-cycle the pending character, or type a punctuation
-    /// helper when nothing is pending. Never changes modes.
+    /// `*` with no convertible pending character.
+    fn star_idle(&mut self) -> Outcome {
+        match self.layout {
+            Layout::Keta => {
+                // ケータイ入力: 待機中（直前変換対象なし）→ 改行 (Enter).
+                // A pending non-convertible char (e.g. `#` punctuation) is
+                // finalised first (in あ漢 its kana is already in the reading).
+                let finalize = self.take_pending();
+                self.outcome(Action::Enter, "\n".to_string(), finalize, true)
+            }
+            // ポケベル入力: 先頭の `*` は何も起きない.
+            Layout::Pager => self.swallow(),
+            Layout::Off => self.pass(),
+        }
+    }
+
+    /// `#`: S-Shoin measured behavior.
+    ///
+    /// - ケータイ入力: the punctuation loop `、` `。` `？` `！` `・` `　`
+    ///   ([`PUNCT_CYCLE`]); continuous taps advance and loop back to `、`.
+    ///   A pending character of another kind is finalised first.
+    /// - ポケベル入力: nothing (`#` is never a symbol in ポケベル).
+    /// Never changes modes.
     fn pound(&mut self) -> Outcome {
-        match self.pending {
-            Some(Pending::Keta { digit, index, variant, shifted }) => {
-                let group = row_chars(self.mode, digit);
-                let len = group.chars().count();
-                let (ni, nv) = if variant > 0 {
-                    (index, variant - 1)
-                } else {
-                    ((index + len - 1) % len, 0)
-                };
-                self.pending = Some(Pending::Keta { digit, index: ni, variant: nv, shifted });
-                let text = self.current_text(self.pending.unwrap()).unwrap_or_default();
-                self.outcome(Action::Replace, text, String::new(), true)
-            }
-            Some(Pending::PagerChar { base, variant, shifted }) => {
-                let count = variant_count(base);
-                let nv = (variant + count - 1) % count;
-                self.pending = Some(Pending::PagerChar { base, variant: nv, shifted });
-                let text = self.current_text(self.pending.unwrap()).unwrap_or_default();
-                self.outcome(Action::Replace, text, String::new(), true)
-            }
-            Some(Pending::PagerFirst { .. }) => self.swallow(),
-            None => {
-                // Punctuation helper: Enter-like `。` in Japanese modes, a
-                // space in abc / ａｂｃ, and the matching punctuation in digits.
-                let punct = match self.mode {
-                    InputMode::Kanji | InputMode::Hiragana | InputMode::Katakana => "。",
-                    InputMode::HalfKatakana => "｡",
-                    InputMode::Alpha | InputMode::AlphaUpper => " ",
-                    InputMode::FullAlpha | InputMode::FullAlphaUpper => "　",
-                    InputMode::Digit => ".",
-                    InputMode::FullDigit => "．",
-                    InputMode::Symbol => "、",
-                };
-                if self.mode == InputMode::Kanji {
-                    // The engine reading takes punctuation directly.
-                    self.outcome(Action::Append, punct.to_string(), String::new(), true)
-                } else {
-                    let base = punct.chars().next().unwrap_or('。');
-                    self.pending = Some(Pending::PagerChar { base, variant: 0, shifted: false });
-                    self.outcome(Action::Append, punct.to_string(), String::new(), true)
+        match self.layout {
+            Layout::Keta => match self.pending {
+                Some(Pending::Punct { index }) => {
+                    let next = (index + 1) % PUNCT_CYCLE.len();
+                    self.pending = Some(Pending::Punct { index: next });
+                    let text = self.current_text(self.pending.unwrap()).unwrap_or_default();
+                    self.outcome(Action::Replace, text, String::new(), true)
                 }
-            }
+                _ => {
+                    let finalize = self.take_pending();
+                    self.pending = Some(Pending::Punct { index: 0 });
+                    let text = self.current_text(self.pending.unwrap()).unwrap_or_default();
+                    self.outcome(Action::Append, text, finalize, true)
+                }
+            },
+            Layout::Pager => self.swallow(),
+            Layout::Off => self.pass(),
         }
     }
 
@@ -1302,7 +1397,9 @@ impl AquosKeypad {
                 let text = self.current_text(self.pending.unwrap()).unwrap_or_default();
                 self.outcome(Action::Replace, text, String::new(), true)
             }
-            Some(Pending::Keta { .. }) | Some(Pending::PagerChar { .. }) => {
+            Some(Pending::Keta { .. })
+            | Some(Pending::PagerChar { .. })
+            | Some(Pending::Punct { .. }) => {
                 let finalize = self.take_pending();
                 let shifted = self.begin_char_shift();
                 self.pending = Some(Pending::Keta { digit, index: 0, variant: 0, shifted });
@@ -1327,18 +1424,20 @@ impl AquosKeypad {
         }
         match self.pending {
             Some(Pending::PagerFirst { first }) => {
-                let row = row_chars(self.mode, first);
-                let col = digit as usize;
-                let Some(ch) = col.checked_sub(1).and_then(|i| row.chars().nth(i)) else {
-                    // An unused column: keep waiting for the second digit.
-                    return self.outcome(Action::PendingFirst, String::new(), String::new(), true);
+                // S-Shoin measured ポケベル matrix (rows 1..9, 0 × columns
+                // 1..9, 0); `80` is empty and emits nothing.
+                let Some(ch) = pager_cell(first, digit) else {
+                    self.pending = None;
+                    return self.swallow();
                 };
                 let shifted = self.begin_char_shift();
                 self.pending = Some(Pending::PagerChar { base: ch, variant: 0, shifted });
                 let text = self.current_text(self.pending.unwrap()).unwrap_or_default();
                 self.outcome(Action::Append, text, String::new(), true)
             }
-            Some(Pending::Keta { .. }) | Some(Pending::PagerChar { .. }) => {
+            Some(Pending::Keta { .. })
+            | Some(Pending::PagerChar { .. })
+            | Some(Pending::Punct { .. }) => {
                 // Finalize the previous character and store the new first
                 // digit: the new character arrives on the next digit.
                 let finalize = self.take_pending();
@@ -1416,7 +1515,7 @@ mod tests {
     }
 
     #[test]
-    fn timeout_is_1200ms_and_star_after_it_is_a_noop_for_the_java_fallback() {
+    fn timeout_is_1200ms_and_star_after_it_follows_the_sshoin_rules() {
         assert_eq!(DEFAULT_TIMEOUT_MS, 1200);
         let mut k = kp();
         k.key(6, 1_000); // は
@@ -1428,14 +1527,27 @@ mod tests {
         assert_eq!((o.action, o.text.as_str()), (Action::Replace, "ぱ"));
         let o = k.key(KEY_STAR, 2_200);
         assert_eq!((o.action, o.text.as_str()), (Action::Replace, "は"));
-        // After the auto-commit timeout nothing is pending: `*` is a consumed
-        // no-op and Java cycles the last character before the cursor.
+        // After the auto-commit timeout nothing is pending: in ケータイ入力
+        // `*` is 改行 (Enter); Java still cycles a committed convertible
+        // character before the cursor first.
         let o = k.tick(2_200 + DEFAULT_TIMEOUT_MS);
         assert_eq!(o.action, Action::Tick);
         let o = k.key(KEY_STAR, 2_200 + DEFAULT_TIMEOUT_MS + 10);
         assert_eq!(
-            (o.action, o.consumed, o.pending.as_str()),
-            (Action::Noop, true, "")
+            (o.action, o.consumed, o.pending.as_str(), o.text.as_str()),
+            (Action::Enter, true, "", "\n")
+        );
+        // In ポケベル入力 the same situation is a consumed no-op: a leading
+        // `*` does nothing (Java still tries committed-before-cursor).
+        let mut p = AquosKeypad::new(Layout::Pager, InputMode::Kanji);
+        p.key(6, 1_000);
+        p.key(1, 1_050); // は
+        let o = p.tick(1_050 + DEFAULT_TIMEOUT_MS);
+        assert_eq!(o.action, Action::Tick);
+        let o = p.key(KEY_STAR, 1_050 + DEFAULT_TIMEOUT_MS + 10);
+        assert_eq!(
+            (o.action, o.consumed, o.pending.as_str(), o.text.as_str()),
+            (Action::Noop, true, "", "")
         );
     }
 
@@ -1488,11 +1600,14 @@ mod tests {
             let c = cycle_char_variant(voiced, false).unwrap();
             assert_eq!(c.text, base, "{voiced} back");
         }
-        // Small kana and つ: つ→づ→っ→つ, あ→ぁ→あ, う→ゔ→ぅ→う, わ→ゎ→わ.
-        assert_eq!(cycle_char_variant("つ", true).unwrap().text, "づ");
-        assert_eq!(cycle_char_variant("づ", true).unwrap().text, "っ");
-        assert_eq!(cycle_char_variant("っ", true).unwrap().text, "つ");
-        assert_eq!(cycle_char_variant("っ", false).unwrap().text, "づ");
+        // Small kana and つ (S-Shoin order): つ→っ→づ→つ, あ→ぁ→あ,
+        // う→ゔ→ぅ→う, わ→ゎ→わ.
+        assert_eq!(cycle_char_variant("つ", true).unwrap().text, "っ");
+        assert_eq!(cycle_char_variant("っ", true).unwrap().text, "づ");
+        assert_eq!(cycle_char_variant("づ", true).unwrap().text, "つ");
+        assert_eq!(cycle_char_variant("つ", true).unwrap().text, "っ");
+        assert_eq!(cycle_char_variant("つ", false).unwrap().text, "づ");
+        assert_eq!(cycle_char_variant("っ", false).unwrap().text, "つ");
         assert_eq!(cycle_char_variant("あ", true).unwrap().text, "ぁ");
         assert_eq!(cycle_char_variant("ぁ", true).unwrap().text, "あ");
         assert_eq!(cycle_char_variant("う", true).unwrap().text, "ゔ");
@@ -1501,10 +1616,14 @@ mod tests {
         assert_eq!(cycle_char_variant("わ", true).unwrap().text, "ゎ");
         assert_eq!(cycle_char_variant("ヤ", true).unwrap().text, "ャ");
         assert_eq!(cycle_char_variant("ｱ", true).unwrap().text, "ｧ");
-        // Half-width ツ: ﾂ→ﾂ\u{ff9e}→ｯ→ﾂ.
-        assert_eq!(cycle_char_variant("ﾂ", true).unwrap().text, "ﾂ\u{ff9e}");
-        assert_eq!(cycle_char_variant("ﾂ\u{ff9e}", true).unwrap().text, "ｯ");
-        assert_eq!(cycle_char_variant("ｯ", true).unwrap().text, "ﾂ");
+        // Katakana ツ: ツ→ッ→ヅ→ツ.
+        assert_eq!(cycle_char_variant("ツ", true).unwrap().text, "ッ");
+        assert_eq!(cycle_char_variant("ッ", true).unwrap().text, "ヅ");
+        assert_eq!(cycle_char_variant("ヅ", true).unwrap().text, "ツ");
+        // Half-width ツ: ﾂ→ｯ→ﾂ\u{ff9e}→ﾂ.
+        assert_eq!(cycle_char_variant("ﾂ", true).unwrap().text, "ｯ");
+        assert_eq!(cycle_char_variant("ｯ", true).unwrap().text, "ﾂ\u{ff9e}");
+        assert_eq!(cycle_char_variant("ﾂ\u{ff9e}", true).unwrap().text, "ﾂ");
     }
 
     #[test]
@@ -1627,13 +1746,19 @@ mod tests {
         // Right finalizes.
         let o = k.key(KEY_RIGHT, 1700);
         assert_eq!((o.action, o.consumed), (Action::Commit, true));
-        // An unused column (8,4) keeps waiting for the second digit.
+        // `80` is the empty cell of the S-Shoin matrix: emits nothing.
         k.key(8, 1800);
-        let o = k.key(4, 1900);
-        assert_eq!(o.action, Action::PendingFirst);
-        assert_eq!(o.pending, "8…");
+        let o = k.key(0, 1900);
+        assert_eq!(
+            (o.action, o.text.as_str(), o.consumed, o.pending.as_str()),
+            (Action::Noop, "", true, "")
+        );
+        // 84 → ） is part of the S-Shoin matrix (no longer an unused column).
+        k.key(8, 1950);
+        assert_eq!(k.key(4, 1960).text, "）");
         // Clear on a lone first digit drops it (nothing was typed).
-        let o = k.key(KEY_CLEAR, 2000);
+        k.key(8, 2000);
+        let o = k.key(KEY_CLEAR, 2010);
         assert_eq!((o.action, o.consumed), (Action::Drop, true));
         assert_eq!(o.pending, "");
         // Clear on a resolved character cancels that character.
@@ -1645,13 +1770,15 @@ mod tests {
         k.key(3, 3000);
         let o = k.tick(3000 + DEFAULT_TIMEOUT_MS);
         assert_eq!((o.action, o.consumed, o.pending.as_str()), (Action::Tick, true, ""));
-        // Pager in abc mode: 2,1 → a, 2,3 → c.
+        // The S-Shoin ポケベル matrix is the same in every character-type
+        // mode (the matrix already holds kana, full-width Latin, symbols and
+        // digits): abc mode 2,1 → か, 16 → Ａ.
         let mut k = AquosKeypad::new(Layout::Pager, InputMode::Alpha);
         k.key(2, 100);
-        assert_eq!(k.key(1, 200).text, "a");
-        let o = k.key(2, 300);
-        assert_eq!(o.finalize, "a");
-        assert_eq!(k.key(3, 400).text, "c");
+        assert_eq!(k.key(1, 200).text, "か");
+        let o = k.key(1, 300);
+        assert_eq!(o.finalize, "か");
+        assert_eq!(k.key(6, 400).text, "Ａ");
     }
 
     #[test]
@@ -1706,31 +1833,229 @@ mod tests {
     }
 
     #[test]
-    fn half_width_katakana_pager_two_touch_and_voices() {
+    fn pager_sshoin_matrix_stays_fixed_in_half_width_katakana_mode() {
+        // S-Shoin ポケベル has one full 10×10 matrix (kana + full-width Latin
+        // + symbols + digits), so the character-type mode does not change
+        // it: HalfKatakana mode still yields the measured matrix.
         let mut k = AquosKeypad::new(Layout::Pager, InputMode::HalfKatakana);
-        // 2,1 → ｶ, * → ｶﾞ, # → back to ｶ.
+        // 2,1 → か (not ｶ), * → が → か.
         k.key(2, 100);
-        assert_eq!(k.key(1, 200).text, "ｶ");
-        assert_eq!(k.key(KEY_STAR, 250).text, "ｶ\u{ff9e}");
-        assert_eq!(k.key(KEY_STAR, 260).text, "ｶ");
-        // 6,1 → ﾊ, * → ﾊﾞ, * → ﾊﾟ.
+        assert_eq!(k.key(1, 200).text, "か");
+        assert_eq!(k.key(KEY_STAR, 250).text, "が");
+        assert_eq!(k.key(KEY_STAR, 260).text, "か");
+        // 6,1 → は, * → ば, * → ぱ, * → は.
         k.key(6, 300);
-        assert_eq!(k.key(1, 400).text, "ﾊ");
-        assert_eq!(k.key(KEY_STAR, 450).text, "ﾊ\u{ff9e}");
-        assert_eq!(k.key(KEY_STAR, 460).text, "ﾊ\u{ff9f}");
-        // 1,1 → ｱ, * → ｧ; 4,1 → ﾀ, 4,3 → ﾂ, * → ﾂﾞ, * → ｯ.
-        k.key(1, 500);
-        assert_eq!(k.key(1, 600).text, "ｱ");
-        assert_eq!(k.key(KEY_STAR, 650).text, "ｧ");
-        k.key(4, 700);
-        assert_eq!(k.key(1, 800).text, "ﾀ");
-        k.key(4, 900);
-        assert_eq!(k.key(3, 1000).text, "ﾂ");
-        assert_eq!(k.key(KEY_STAR, 1050).text, "ﾂ\u{ff9e}");
-        assert_eq!(k.key(KEY_STAR, 1060).text, "ｯ");
-        // 0,1 → ﾜ.
-        k.key(0, 1100);
-        assert_eq!(k.key(1, 1200).text, "ﾜ");
+        assert_eq!(k.key(1, 400).text, "は");
+        assert_eq!(k.key(KEY_STAR, 450).text, "ば");
+        assert_eq!(k.key(KEY_STAR, 460).text, "ぱ");
+        assert_eq!(k.key(KEY_STAR, 470).text, "は");
+        // 4,3 → つ, * → っ, * → づ, * → つ.
+        k.key(4, 500);
+        assert_eq!(k.key(3, 600).text, "つ");
+        assert_eq!(k.key(KEY_STAR, 650).text, "っ");
+        assert_eq!(k.key(KEY_STAR, 660).text, "づ");
+        assert_eq!(k.key(KEY_STAR, 670).text, "つ");
+        // 0,1 → わ; 1,6 → Ａ (full-width).
+        k.key(0, 700);
+        assert_eq!(k.key(1, 800).text, "わ");
+        let o = k.key(1, 900);
+        assert_eq!(o.finalize, "わ");
+        assert_eq!(k.key(6, 1000).text, "Ａ");
+    }
+
+    #[test]
+    fn pager_sshoin_matrix_every_two_touch_code() {
+        // Exact S-Shoin measured ポケベル (2-touch) matrix, columns in phone
+        // order `1 2 3 4 5 6 7 8 9 0`. Every ASCII-looking letter / digit /
+        // symbol is FULL-WIDTH; `80` emits nothing.
+        let expect: [[&str; 10]; 10] = [
+            ["わ", "を", "ん", "゛", "゜", "６", "７", "８", "９", "０"], // 01..00
+            ["あ", "い", "う", "え", "お", "Ａ", "Ｂ", "Ｃ", "Ｄ", "Ｅ"], // 11..10
+            ["か", "き", "く", "け", "こ", "Ｆ", "Ｇ", "Ｈ", "Ｉ", "Ｊ"], // 21..20
+            ["さ", "し", "す", "せ", "そ", "Ｋ", "Ｌ", "Ｍ", "Ｎ", "Ｏ"], // 31..30
+            ["た", "ち", "つ", "て", "と", "Ｐ", "Ｑ", "Ｒ", "Ｓ", "Ｔ"], // 41..40
+            ["な", "に", "ぬ", "ね", "の", "Ｕ", "Ｖ", "Ｗ", "Ｘ", "Ｙ"], // 51..50
+            ["は", "ひ", "ふ", "へ", "ほ", "Ｚ", "？", "！", "ー", "／"], // 61..60
+            ["ま", "み", "む", "め", "も", "￥", "＆", "⌚", "☎", "☕"], // 71..70
+            ["や", "（", "ゆ", "）", "よ", "＊", "＃", "＿", "♥", ""],   // 81..80 (80 = 無)
+            ["ら", "り", "る", "れ", "ろ", "１", "２", "３", "４", "５"], // 91..90
+        ];
+        let mut checked = 0;
+        for first in 0..=9u8 {
+            for second in 0..=9u8 {
+                let mut k = AquosKeypad::new(Layout::Pager, InputMode::Kanji);
+                let o = k.key(first as i32, 100);
+                assert_eq!(
+                    (o.action, o.consumed),
+                    (Action::PendingFirst, true),
+                    "{first}{second} first digit"
+                );
+                let o = k.key(second as i32, 200);
+                let col = if second == 0 { 9 } else { (second as usize) - 1 };
+                let want = expect[first as usize][col];
+                if want.is_empty() {
+                    // 80: emits nothing, consumes the code and clears pending.
+                    assert_eq!((first, second), (8, 0), "only 80 is empty");
+                    assert_eq!(
+                        (o.action, o.text.as_str(), o.consumed, o.pending.as_str()),
+                        (Action::Noop, "", true, ""),
+                        "{first}{second}"
+                    );
+                } else {
+                    assert_eq!(
+                        (o.action, o.text.as_str(), o.consumed, o.pending.as_str()),
+                        (Action::Append, want, true, want),
+                        "{first}{second}"
+                    );
+                    // Every ASCII-looking spelling in the matrix is full-width.
+                    assert!(
+                        !want.chars().any(|c| c.is_ascii()),
+                        "{first}{second} = {want:?} must be full-width"
+                    );
+                }
+                assert_eq!((o.mode, o.menu), (InputMode::Kanji, -1));
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 100, "every 2-touch code checked");
+    }
+
+    #[test]
+    fn pager_sshoin_star_cycle_and_leading_noops() {
+        // 61 → は, 61* → ば, 61** → ぱ, 61*** → は, 61**** → ば.
+        let mut k = AquosKeypad::new(Layout::Pager, InputMode::Kanji);
+        k.key(6, 100);
+        assert_eq!(k.key(1, 200).text, "は");
+        for want in ["ば", "ぱ", "は", "ば"] {
+            let o = k.key(KEY_STAR, 210);
+            assert_eq!((o.action, o.text.as_str()), (Action::Replace, want));
+        }
+        // 43 → つ, 43* → っ, 43** → づ, 43*** → つ, 43**** → っ.
+        let mut k = AquosKeypad::new(Layout::Pager, InputMode::Kanji);
+        k.key(4, 100);
+        assert_eq!(k.key(3, 200).text, "つ");
+        for want in ["っ", "づ", "つ", "っ"] {
+            let o = k.key(KEY_STAR, 210);
+            assert_eq!((o.action, o.text.as_str()), (Action::Replace, want));
+        }
+        // Leading `*` and `#` do nothing (consumed, no text, no pending).
+        let mut k = AquosKeypad::new(Layout::Pager, InputMode::Kanji);
+        for key in [KEY_STAR, KEY_POUND] {
+            let o = k.key(key, 100);
+            assert_eq!(
+                (o.action, o.text.as_str(), o.consumed, o.pending.as_str()),
+                (Action::Noop, "", true, "")
+            );
+        }
+        // `#` does nothing even while a character is pending (never emits a
+        // symbol and does not change the pending character).
+        k.key(6, 200);
+        assert_eq!(k.key(1, 210).text, "は");
+        let o = k.key(KEY_POUND, 220);
+        assert_eq!(
+            (o.action, o.text.as_str(), o.consumed, o.pending.as_str()),
+            (Action::Noop, "", true, "は")
+        );
+        // After that, `*` still cycles the pending は.
+        assert_eq!(k.key(KEY_STAR, 230).text, "ば");
+    }
+
+    #[test]
+    fn keta_sshoin_star_loop_and_idle_enter() {
+        // Idle `*` in ケータイ入力 = 改行 (Enter), consumed.
+        let mut k = kp();
+        let o = k.key(KEY_STAR, 100);
+        assert_eq!(
+            (o.action, o.text.as_str(), o.consumed, o.pending.as_str()),
+            (Action::Enter, "\n", true, "")
+        );
+        // 6 → は, 6* → ば, 6** → ぱ, 6*** → は, 6**** → ば.
+        let mut k = kp();
+        assert_eq!(k.key(6, 100).text, "は");
+        for want in ["ば", "ぱ", "は", "ば"] {
+            let o = k.key(KEY_STAR, 110);
+            assert_eq!((o.action, o.text.as_str()), (Action::Replace, want));
+        }
+        // 444 → つ, 444* → っ, 444** → づ, 444*** → つ, 444**** → っ.
+        let mut k = kp();
+        k.key(4, 100);
+        k.key(4, 110);
+        assert_eq!(k.key(4, 120).text, "つ");
+        for want in ["っ", "づ", "つ", "っ"] {
+            let o = k.key(KEY_STAR, 130);
+            assert_eq!((o.action, o.text.as_str()), (Action::Replace, want));
+        }
+        // The same loop in あいう (direct hiragana) mode.
+        let mut d = AquosKeypad::new(Layout::Keta, InputMode::Hiragana);
+        d.key(4, 100);
+        d.key(4, 110);
+        assert_eq!(d.key(4, 120).text, "つ");
+        assert_eq!(d.key(KEY_STAR, 130).text, "っ");
+        assert_eq!(d.key(KEY_STAR, 140).text, "づ");
+        assert_eq!(d.key(KEY_STAR, 150).text, "つ");
+        assert_eq!(d.key(KEY_STAR, 160).text, "っ");
+        let o = d.key(KEY_RIGHT, 170);
+        assert_eq!((o.action, o.finalize.as_str()), (Action::Commit, "っ"));
+    }
+
+    #[test]
+    fn keta_sshoin_digit_loops_four_eight_zero() {
+        // 4: たちつてとっ loop.
+        let mut k = kp();
+        let four = ["た", "ち", "つ", "て", "と", "っ", "た"];
+        for (i, want) in four.iter().enumerate() {
+            let o = k.key(4, 100 + i as u64);
+            let action = if i == 0 { Action::Append } else { Action::Replace };
+            assert_eq!((o.action, o.text.as_str()), (action, *want), "4 tap {}", i + 1);
+        }
+        // 8: やゆよゃゅょ loop.
+        let mut k = kp();
+        let eight = ["や", "ゆ", "よ", "ゃ", "ゅ", "ょ", "や"];
+        for (i, want) in eight.iter().enumerate() {
+            let o = k.key(8, 100 + i as u64);
+            let action = if i == 0 { Action::Append } else { Action::Replace };
+            assert_eq!((o.action, o.text.as_str()), (action, *want), "8 tap {}", i + 1);
+        }
+        // 0: わをんゎー〜　 (full-width space last) loop.
+        let mut k = kp();
+        let zero = ["わ", "を", "ん", "ゎ", "ー", "〜", "　", "わ"];
+        for (i, want) in zero.iter().enumerate() {
+            let o = k.key(0, 100 + i as u64);
+            let action = if i == 0 { Action::Append } else { Action::Replace };
+            assert_eq!((o.action, o.text.as_str()), (action, *want), "0 tap {}", i + 1);
+            assert_eq!(o.text.chars().count(), 1, "one character per tap");
+        }
+        // 1 2 3 5 6 7 9 keep their plain kana rows and loop.
+        for (key, row) in [
+            (1u8, "あいうえお"),
+            (2, "かきくけこ"),
+            (3, "さしすせそ"),
+            (5, "なにぬねの"),
+            (6, "はひふへほ"),
+            (7, "まみむめも"),
+            (9, "らりるれろ"),
+        ] {
+            let mut k = kp();
+            for (i, want) in row.chars().enumerate() {
+                let o = k.key(key as i32, 100 + i as u64);
+                assert_eq!(o.text, want.to_string(), "key {key} tap {}", i + 1);
+            }
+            let o = k.key(key as i32, 200);
+            assert_eq!(o.text, row.chars().next().unwrap().to_string(), "key {key} loop");
+        }
+        // `#` punctuation loop in the あ漢 reading: 、 。 ？ ！ ・ 　 、
+        let mut s = Sim::new(Layout::Keta, InputMode::Kanji);
+        let mut want_reading = String::new();
+        for (i, ch) in ["、", "。", "？", "！", "・", "　", "、", "。"].iter().enumerate() {
+            s.tap(KEY_POUND);
+            if i == 0 {
+                want_reading.push_str(ch);
+            } else {
+                want_reading.pop();
+                want_reading.push_str(ch);
+            }
+            assert_eq!(s.reading, want_reading, "# tap {}", i + 1);
+        }
     }
 
     #[test]
@@ -1976,49 +2301,102 @@ mod tests {
     }
 
     #[test]
-    fn star_and_pound_are_text_input_while_menu_closed() {
-        // `*` with nothing pending is consumed as a no-op (never a menu).
+    fn star_and_pound_follow_sshoin_rules_while_menu_closed() {
+        // ケータイ入力: `*` with nothing pending is 改行 (Enter), never a menu.
         let mut k = kp();
         let o = k.key(KEY_STAR, 100);
-        assert_eq!((o.action, o.consumed, o.menu), (Action::Noop, true, -1));
-        // `#` without pending types the punctuation helper 。 (あ漢: engine).
-        let o = k.key(KEY_POUND, 200);
-        assert_eq!((o.action, o.text.as_str(), o.consumed), (Action::Append, "。", true));
-        assert_eq!(o.mode, InputMode::Kanji);
-        // `#` cycles backwards inside the pending group (か → こ → け → く ...).
+        assert_eq!(
+            (o.action, o.text.as_str(), o.consumed, o.menu),
+            (Action::Enter, "\n", true, -1)
+        );
+        // ケータイ入力: `#` continuous-tap punctuation loop:
+        // # → 、, ## → 。, ### → ？, #### → ！, ##### → ・, ###### → 　,
+        // ####### → 、 (loop).
+        assert_eq!(PUNCT_CYCLE, ["、", "。", "？", "！", "・", "　"]);
         let mut k = kp();
-        k.key(2, 100); // か
+        let want = ["、", "。", "？", "！", "・", "　", "、", "。"];
+        for (i, w) in want.iter().enumerate() {
+            let o = k.key(KEY_POUND, 100 + i as u64);
+            let action = if i == 0 { Action::Append } else { Action::Replace };
+            assert_eq!(
+                (o.action, o.text.as_str(), o.consumed),
+                (action, *w, true),
+                "# tap {}",
+                i + 1
+            );
+            assert_eq!(o.pending, *w);
+            assert_eq!(o.mode, InputMode::Kanji);
+        }
+        // A pending kana is finalised first: in あ漢 it is already in the
+        // engine reading (finalize empty), in direct あいう the preview is
+        // returned as finalize.
+        let mut k = kp();
+        k.key(2, 100); // か pending
         let o = k.key(KEY_POUND, 110);
-        assert_eq!((o.action, o.text.as_str()), (Action::Replace, "こ"));
-        assert_eq!(o.mode, InputMode::Kanji);
-        let o = k.key(KEY_POUND, 120);
-        assert_eq!((o.action, o.text.as_str()), (Action::Replace, "け"));
-        // `#` with a variant pending steps the variant back (ば → は).
+        assert_eq!(
+            (o.action, o.text.as_str(), o.finalize.as_str()),
+            (Action::Append, "、", "")
+        );
+        let mut d = AquosKeypad::new(Layout::Keta, InputMode::Hiragana);
+        d.key(2, 100); // か preview
+        let o = d.key(KEY_POUND, 110);
+        assert_eq!(
+            (o.action, o.text.as_str(), o.finalize.as_str()),
+            (Action::Append, "、", "か")
+        );
+        // A digit after punctuation finalises the punctuation and starts the
+        // next character.
+        let o = d.key(1, 120);
+        assert_eq!(
+            (o.action, o.text.as_str(), o.finalize.as_str()),
+            (Action::Append, "あ", "、")
+        );
+        // `*` while a `#` punctuation char is pending is not a convertible
+        // target: ケータイ入力 → 改行 (finalising the punctuation).
+        let mut d = AquosKeypad::new(Layout::Keta, InputMode::Hiragana);
+        d.key(KEY_POUND, 100); // 、 pending
+        let o = d.key(KEY_STAR, 110);
+        assert_eq!(
+            (o.action, o.text.as_str(), o.finalize.as_str(), o.pending.as_str()),
+            (Action::Enter, "\n", "、", "")
+        );
+        // `#` after a variant-pending kana also finalises it and starts 、.
         let mut v = kp();
         v.key(6, 100); // は
         v.key(KEY_STAR, 110); // ば
         let o = v.key(KEY_POUND, 120);
-        assert_eq!((o.action, o.text.as_str()), (Action::Replace, "は"));
-        // Pager: `#` steps the variant back too (が → か).
+        assert_eq!(
+            (o.action, o.text.as_str(), o.finalize.as_str()),
+            (Action::Append, "、", "")
+        );
+        // Pager: `#` does nothing at all (leading or with a pending char).
         let mut p = AquosKeypad::new(Layout::Pager, InputMode::Kanji);
-        p.key(2, 100);
-        p.key(1, 110); // か
-        p.key(KEY_STAR, 120); // が
+        let o = p.key(KEY_POUND, 100);
+        assert_eq!(
+            (o.action, o.text.as_str(), o.consumed, o.pending.as_str()),
+            (Action::Noop, "", true, "")
+        );
+        p.key(2, 110);
+        p.key(1, 120); // か pending
         let o = p.key(KEY_POUND, 130);
-        assert_eq!((o.action, o.text.as_str()), (Action::Replace, "か"));
-        // `#` without pending in direct modes types punctuation / space and
-        // never changes the mode.
-        for (mode, want) in [
-            (InputMode::Hiragana, "。"),
-            (InputMode::HalfKatakana, "｡"),
-            (InputMode::Alpha, " "),
-            (InputMode::FullAlpha, "　"),
-        ] {
-            let mut d = AquosKeypad::new(Layout::Keta, mode);
-            let o = d.key(KEY_POUND, 100);
-            assert_eq!((o.action, o.text.as_str(), o.mode), (Action::Append, want, mode));
-            assert_eq!(o.pending, want);
-        }
+        assert_eq!(
+            (o.action, o.text.as_str(), o.consumed, o.pending.as_str()),
+            (Action::Noop, "", true, "か")
+        );
+        assert_eq!(p.key(KEY_STAR, 140).text, "が"); // pending か still convertible
+        // Pager: leading `*` does nothing; a waiting first digit is left alone.
+        let mut p = AquosKeypad::new(Layout::Pager, InputMode::Kanji);
+        let o = p.key(KEY_STAR, 100);
+        assert_eq!(
+            (o.action, o.text.as_str(), o.consumed, o.pending.as_str()),
+            (Action::Noop, "", true, "")
+        );
+        p.key(3, 110);
+        let o = p.key(KEY_STAR, 120);
+        assert_eq!(
+            (o.action, o.consumed, o.pending.as_str()),
+            (Action::Noop, true, "3…")
+        );
         // `#` never cycles the mode (the old behaviour is gone).
         let mut k = kp();
         k.key(KEY_POUND, 100);
@@ -2226,13 +2604,13 @@ mod tests {
         assert_eq!(o.text, "カ");
         assert!(!o.shift);
         // Pager: the first digit does not consume it yet; resolving the
-        // character does.
+        // character does (the S-Shoin matrix is mode-independent: 2,1 → か).
         let mut p = AquosKeypad::new(Layout::Pager, InputMode::Alpha);
         assert!(p.key(KEY_MODE, 100).shift);
         let o = p.key(2, 200);
         assert!(o.shift, "first pager digit keeps Shift armed");
         let o = p.key(1, 300);
-        assert_eq!(o.text, "A");
+        assert_eq!(o.text, "か");
         assert!(!o.shift);
         // Choosing a mode from the menu clears an armed Shift.
         let mut m = kp();
@@ -2270,30 +2648,49 @@ mod tests {
         assert_eq!(d.pending_display(), "");
     }
 
-    // ---- Java `#` / `*` ordering guard (stale pending punctuation bug) ----
+    // ---- Java `*` enter / `#` punctuation loop guards (S-Shoin 2026-12-25) ----
 
     #[test]
-    fn java_pound_cycles_variant_before_sending_the_key() {
-        // In direct modes `#` with nothing pending leaves a punctuation
-        // preview pending (see the test above). Java must decide the
-        // variant cycle BEFORE sending `#`; deciding afterwards and
-        // returning early left that punctuation pending, and the next key
-        // committed it as a stray `。` / space.
+    fn java_star_enter_and_pound_punctuation_loop_guards() {
+        // S-Shoin rules wired on the Java side:
+        // - `#` goes straight to the state machine (ケータイ: punctuation loop,
+        //   ポケベル: no-op). The old pre-send variant unwind is gone.
+        // - `*` handles the state machine's "enter" action (ケータイ `*` idle =
+        //   改行), trying a committed convertible character before the cursor first.
         const SRC: &str = include_str!("../../../android/app/src/io/github/sweetime/SweetIme.java");
         let start = SRC.find("private boolean aquosPoundKey()").expect("aquosPoundKey");
         let end = SRC[start..].find("\n    /**").map_or(SRC.len(), |i| start + i);
         let body = &SRC[start..end];
-        let cycle = body.find("aquosCycleLastVariant(false, true)").expect("variant cycle call");
-        let send = body.find("Native.aquosKey(aquos, AQ_POUND").expect("AQ_POUND send");
-        assert!(cycle < send, "aquosPoundKey must try the variant cycle before sending AQ_POUND");
-        assert!(!body.contains("hadPending"), "old post-hoc fallback must be gone");
-        assert!(body.contains("aquosPending.isEmpty() && aquosPreview.isEmpty()"));
-        // `*` only falls back to the editor text when nothing is pending.
+        assert!(body.contains("Native.aquosKey(aquos, AQ_POUND"), "AQ_POUND send");
+        assert!(
+            !body.contains("aquosCycleLastVariant"),
+            "old # variant unwind must be gone (S-Shoin: # is the punctuation loop)"
+        );
         let s = SRC.find("private boolean aquosStarKey()").expect("aquosStarKey");
         let se = SRC[s..].find("\n    /**").map_or(SRC.len(), |i| s + i);
         let sbody = &SRC[s..se];
-        let fb = sbody.find("aquosCycleLastVariant(true, false)").expect("star fallback");
-        assert!(sbody[..fb].contains("o.pending.isEmpty()"), "* fallback must require an empty pending");
+        let enter = sbody.find("\"enter\".equals(o.action)").expect("enter branch");
+        let enter_cycle = sbody[enter..]
+            .find("aquosCycleLastVariant(true, false)")
+            .expect("enter variant cycle");
+        let enter_apply = sbody[enter..].find("applyAquos(o)").expect("apply enter");
+        assert!(enter_cycle < enter_apply, "enter branch must try committed-before-cursor first");
+        let noop = sbody.find("\"noop\".equals(o.action)").expect("noop branch");
+        let noop_fb = sbody[noop..].find("aquosCycleLastVariant(true, false)").expect("star fallback");
+        assert!(
+            sbody[noop..noop + noop_fb].contains("o.pending.isEmpty()"),
+            "* fallback must require an empty pending"
+        );
+        // applyAquos handles the new "enter" action: commit the あ漢 reading then
+        // send Enter to the editor.
+        let aq = SRC.find("private void applyAquos(Native.Aquos o)").expect("applyAquos");
+        let ae = SRC[aq..].find("\n    /**").map_or(SRC.len(), |i| aq + i);
+        let abody = &SRC[aq..ae];
+        let ec = abody.find("case \"enter\":").expect("applyAquos enter case");
+        let ec_end = abody[ec..].find("break;").expect("enter break");
+        let ecase = &abody[ec..ec + ec_end];
+        assert!(ecase.contains("Native.KEY_ENTER"), "enter case must commit the engine reading");
+        assert!(ecase.contains("direct(Native.KEY_ENTER)"), "enter case must send Enter/newline");
     }
 
     // ---- Fuzz / property test over every key, mode and layout ----
@@ -2506,14 +2903,17 @@ mod tests {
         slow.rest();
         assert_eq!(slow.reading, "は");
         let o = slow.tap(KEY_STAR);
-        assert_eq!((o.action, o.consumed, o.pending.as_str()), (Action::Noop, true, ""));
+        // S-Shoin: with nothing pending ケータイ `*` is the 改行 action; Java's
+        // aquosStarKey tries committed-before-cursor first and does NOT apply
+        // the Enter when the variant cycle succeeds.
+        assert_eq!((o.action, o.consumed, o.pending.as_str()), (Action::Enter, true, ""));
         // Java fallback: cycle the last unit of the engine reading.
         let next = cycle_char_variant(&slow.reading, true).unwrap().text;
         assert_eq!(next, "ば");
         slow.reading = next;
         slow.rest();
         let o = slow.tap(KEY_STAR);
-        assert_eq!(o.action, Action::Noop);
+        assert_eq!(o.action, Action::Enter);
         let next = cycle_char_variant(&slow.reading, true).unwrap().text;
         assert_eq!(next, "ぱ");
         slow.reading = next;
@@ -2525,22 +2925,26 @@ mod tests {
             g.rest();
         }
         assert_eq!(g.reading, "がぎぐげご");
-        // だぢづでど: た*, ち*, つ*, て*, と* (つ→づ).
+        // だぢづでど: た*, ち*, つ** (つ→っ→づ), て*, と*.
         let mut d = Sim::new(Layout::Keta, InputMode::Kanji);
-        for (key4, times) in [(4, 1u8), (4, 2), (4, 3), (4, 4), (4, 5)] {
+        for (key4, times, stars) in [(4, 1u8, 1u8), (4, 2, 1), (4, 3, 2), (4, 4, 1), (4, 5, 1)] {
             for _ in 0..times { d.tap(key4); }
-            d.tap(KEY_STAR);
+            for _ in 0..stars { d.tap(KEY_STAR); }
             d.rest();
         }
         assert_eq!(d.reading, "だぢづでど");
-        // っ = つ (4×3) → * づ → * っ.
+        // っ = つ (4×3) → * っ → * づ → * つ (S-Shoin loop).
         let mut small = Sim::new(Layout::Keta, InputMode::Kanji);
         small.tap(4); small.tap(4); small.tap(4);
-        small.tap(KEY_STAR);
+        assert_eq!(small.k.pending_display(), "つ");
         small.tap(KEY_STAR);
         assert_eq!(small.k.pending_display(), "っ");
+        small.tap(KEY_STAR);
+        assert_eq!(small.k.pending_display(), "づ");
+        small.tap(KEY_STAR);
+        assert_eq!(small.k.pending_display(), "つ");
         small.rest();
-        assert_eq!(small.reading, "っ");
+        assert_eq!(small.reading, "つ");
     }
 
     #[test]
@@ -2584,22 +2988,23 @@ mod tests {
         assert_eq!(a.text(), "ﾊﾟ");
         assert_eq!(a.text().encode_utf16().count(), 2, "ﾊﾟ is 2 UTF-16 units (deleted as one)");
         let o = a.tap(KEY_STAR);
-        assert_eq!(o.action, Action::Noop, "post-timeout * is the Java fallback");
+        assert_eq!(o.action, Action::Enter, "ケータイ idle * is 改行 (S-Shoin)");
         let next = cycle_char_variant("ﾊ\u{ff9f}", true).unwrap().text;
         assert_eq!(next, "ﾊ");
-        // ポベル ｱｲｳ: 6,1 → ﾊ; * → ﾊﾞ; * → ﾊﾟ; * → ﾊ.
+        // ポケベル is the S-Shoin matrix in every mode: even in ｱｲｳ mode
+        // 6,1 → は; * → ば; * → ぱ; * → は.
         let mut p = Sim::new(Layout::Pager, InputMode::HalfKatakana);
         p.tap(6);
         assert_eq!(p.k.pending_display(), "6…");
         p.tap(1);
-        assert_eq!(p.preview, "ﾊ");
+        assert_eq!(p.preview, "は");
         p.tap(KEY_STAR);
-        assert_eq!(p.preview, "ﾊ\u{ff9e}");
+        assert_eq!(p.preview, "ば");
         p.tap(KEY_STAR);
-        assert_eq!(p.preview, "ﾊ\u{ff9f}");
+        assert_eq!(p.preview, "ぱ");
         p.tap(KEY_STAR);
-        assert_eq!(p.preview, "ﾊ");
-        // ポベル か-row: 2,1 → か; * → が; 4,3 → つ; * → づ; * → っ.
+        assert_eq!(p.preview, "は");
+        // ポケベル か-row: 2,1 → か; * → が; 4,3 → つ; * → っ; * → づ.
         let mut pj = Sim::new(Layout::Pager, InputMode::Kanji);
         pj.tap(2); pj.tap(1);
         assert_eq!(pj.reading, "か");
@@ -2609,8 +3014,12 @@ mod tests {
         pj.tap(4); pj.tap(1); // た
         pj.rest();
         pj.tap(4); pj.tap(3); // つ
+        pj.tap(KEY_STAR);
+        assert_eq!(pj.reading, "がたっ");
+        pj.tap(KEY_STAR);
+        assert_eq!(pj.reading, "がたづ");
         pj.rest();
-        assert_eq!(pj.reading, "がたつ");
+        assert_eq!(pj.reading, "がたづ");
     }
 
     #[test]

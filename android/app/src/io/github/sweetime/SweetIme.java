@@ -1824,9 +1824,13 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     }
 
     /**
-     * `*`: cycles the pending character; when nothing is pending (e.g. after
-     * the auto-commit timeout fixed は) it cycles the last character before
-     * the cursor instead: は → ば → ぱ → は.
+     * `*`: cycles the pending character; when nothing is pending, cycles the
+     * last convertible character before the cursor (は → ば → ぱ → は,
+     * つ → っ → づ → つ).
+     *
+     * S-Shoin measured rules (2026-12-25):
+     * - ケータイ入力 and no convertible target: 改行 (Enter).
+     * - ポケベル入力 and no convertible target: nothing.
      */
     private boolean aquosStarKey() {
         if (aquos == 0) return false;
@@ -1835,34 +1839,31 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         if (snap == null) return false;
         Native.Aquos o = Native.Aquos.parse(snap);
         if (!o.consumed) return false;
-        if (!"noop".equals(o.action)) {
+        if ("enter".equals(o.action)) {
+            // ケータイ入力: idle `*` is 改行, unless a committed character before
+            // the cursor can still be variant-cycled (committed-before-cursor).
+            if (aquosCycleLastVariant(true, false)) return true;
             applyAquos(o);
             return true;
         }
-        // `noop` with nothing pending is the post-timeout variant fallback.
-        // While a pager first digit is waiting (pending "1…") the key is just
-        // swallowed: never cycle the committed text before the cursor then.
-        if (o.pending.isEmpty()) aquosCycleLastVariant(true, false);
+        if ("noop".equals(o.action)) {
+            // ポケベル入力: leading `*` does nothing; after a commit it still
+            // cycles a convertible character before the cursor. While a pager
+            // first digit is waiting (pending "1…") it is just swallowed.
+            if (o.pending.isEmpty()) aquosCycleLastVariant(true, false);
+            return true;
+        }
+        applyAquos(o);
         return true;
     }
 
     /**
-     * `#`: reverse-cycles the pending character; with nothing pending it
-     * unwinds a fixed voiced / semi-voiced / small variant (ば → は), and
-     * otherwise types the punctuation / space helper as before.
+     * `#`: ケータイ入力 is the S-Shoin punctuation loop (`#` → 、, `##` → 。,
+     * `###` → ？, `####` → ！, `#####` → ・, `######` → 　, then loops).
+     * ポケベル入力: `#` does nothing. Never changes modes.
      */
     private boolean aquosPoundKey() {
         if (aquos == 0) return false;
-        // With nothing pending, `#` unwinds a fixed voiced / semi-voiced /
-        // small variant (ば → は) or types the punctuation / space helper as
-        // before. The variant cycle must be decided BEFORE sending the key:
-        // in direct modes `#` leaves a pending punctuation preview in the
-        // state machine, and returning early after that would leave a stray
-        // punctuation pending that the next key would commit ("は#a" → "は a").
-        if (aquosPending.isEmpty() && aquosPreview.isEmpty()
-                && aquosCycleLastVariant(false, true)) {
-            return true;
-        }
         Native.aquosSetComposing(aquos, composing || !aquosPreview.isEmpty());
         String snap = Native.aquosKey(aquos, AQ_POUND, SystemClock.uptimeMillis());
         if (snap == null) return false;
@@ -2481,6 +2482,18 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
             case "emoji":
                 // Right soft key while idle: 絵文字・記号ピッカー.
                 onEmoji();
+                break;
+            case "enter":
+                // ケータイ入力 `*` with no convertible target: 改行 (Enter).
+                // In あ漢 mode the composing reading is committed first.
+                if (isHiragana && composing && ctx != 0) {
+                    finishEnter(pendingEnter, null);
+                    cancelCloud();
+                    clearUndo();
+                    String s = Native.key(ctx, Native.KEY_ENTER);
+                    if (s != null) apply(s);
+                }
+                direct(Native.KEY_ENTER);
                 break;
             default:
                 break;
