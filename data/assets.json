@@ -4,10 +4,12 @@
   "fetch_script": "scripts/fetch-assets.sh",
   "verify": "SHA-256 and byte size are checked by scripts/fetch-assets.sh (and again by scripts/build-aquos.sh)",
   "hosting": {
+    "default": "huggingface",
     "github_release": {
       "repo": "DTT-JP/sweet-ime-lite",
-      "tag": "assets-v1",
-      "url_template": "https://github.com/DTT-JP/sweet-ime-lite/releases/download/assets-v1/{asset}"
+      "tag": "assets-v3",
+      "optional": true,
+      "url_template": "https://github.com/DTT-JP/sweet-ime-lite/releases/download/assets-v3/{asset}"
     },
     "huggingface": {
       "repo": "DTT-JP/sweet-ime-lite-assets",
@@ -41,7 +43,7 @@
       "bytes": 86552617,
       "sha256": "3431e97fe8d9575f767ddc1a7888ef3c525a32deaa871d1733c489d87d781e03",
       "required": false,
-      "note": "上流フル辞書（任意・--with-full-dict で取得）"
+      "note": "上流フル辞書（任意。既定のHugging Faceホストでは配信していないため、ASSETS_FULL_DICT_URLまたはローカル生成で取得）"
     }
   ],
   "profiles": [

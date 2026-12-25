@@ -126,7 +126,7 @@ AQUOSケータイ3 実機でのレイテンシ・RSS は未計測です。
 ├── docs/                     # 設計・実測レポート・セットアップ手順（上流の設計文書も保持）
 ├── scripts/
 │   ├── build-aquos.sh        # AQUOSケータイ3 向け APK ビルド（Gradle 不使用）
-│   └── fetch-assets.sh       # 辞書・モデルの取得（GitHub Release assets-v1 / Hugging Face）
+│   └── fetch-assets.sh       # 辞書・モデルの取得（既定: Hugging Face）
 └── tools/                    # 自動検証ツール（JNI / API 27 / ソースガード / JVM テスト）
 ```
 
@@ -138,8 +138,8 @@ AQUOSケータイ3 実機でのレイテンシ・RSS は未計測です。
 - Android SDK: `platforms;android-36`、`platforms;android-27`、`build-tools;36.0.0`（`aapt2` / `d8` / `zipalign` / `apksigner`）
 - Android NDK r27c（`ndk;27.2.12479018`）
 - JDK 17 以上
-- 辞書とモデル（`bash scripts/fetch-assets.sh` で取得。既定は GitHub Release `assets-v1`、
-  `ASSETS_BASE_URL` を設定すれば Hugging Face 等から。詳細は [`ASSETS.md`](ASSETS.md)）
+- 辞書とモデル（`bash scripts/fetch-assets.sh` で取得。既定は Hugging Face。
+  詳細は [`data/README.md`](data/README.md)）
 
 ### 手順
 
@@ -183,7 +183,7 @@ python3 tools/verify_api27_guards.py build/aquos/work/classes "$ANDROID27" andro
 dev へ push               dev-release.yml  ───┤
 main への PR（dev のみ）    pr-main.yml      ───┼─▶ _android.yml（reusable）
 タグ v* を push / 手動     release.yml      ───┘     1. Android SDK / NDK / Rust
-                                                     2. scripts/fetch-assets.sh（assets-v1 / ASSETS_BASE_URL）
+                                                     2. scripts/fetch-assets.sh（既定: Hugging Face / ASSETS_BASE_URL）
                                                      3. cargo test（Rust）＋ JVM テスト＋ガード
                                                      4. scripts/build-aquos.sh（armv7 / API 27）
                                                      5. verify_jni / api27_verify / verify_api27_guards
@@ -199,8 +199,8 @@ main への PR（dev のみ）    pr-main.yml      ───┼─▶ _android.y
 | `dev-release.yml` | push → `dev` | 検証＋APK＋Pre-release | リリース鍵（無ければデバッグ鍵） | Pre-release `dev-<sha>` |
 | `release.yml` | tag `v*` push / `workflow_dispatch` | 検証＋リリースビルド＋GitHub Release | **リリース鍵必須** | `SweetIME-Android.apk` / `SweetIME-Lite-<version>-armv7a.zip` / `SHA256SUMS.txt` |
 
-**最初の一度だけ必要な設定**（リポジトリ作成・`git push`・Secrets 4 つ・`assets-v1` への辞書/モデル添付・
-アップデート参照先の確認）は [`docs/SECRETS_SETUP.md`](docs/SECRETS_SETUP.md) にまとめています。
+**最初の一度だけ必要な設定**（リポジトリ作成・`git push`・Secrets 4 つ・アップデート参照先の確認）は
+[`docs/SECRETS_SETUP.md`](docs/SECRETS_SETUP.md) にまとめています。
 
 ## インストール
 
@@ -240,9 +240,9 @@ main への PR（dev のみ）    pr-main.yml      ───┼─▶ _android.y
 | [`docs/DESIGN_AQUOS3.md`](docs/DESIGN_AQUOS3.md) | AQUOSケータイ3 fork の設計・キー配分・検証結果 |
 | [`docs/AJIMEE_RESULTS.md`](docs/AJIMEE_RESULTS.md) | AJIMEE-Bench 実測結果（5 構成＋診断） |
 | [`docs/ZENZLITE_V2_REPORT.md`](docs/ZENZLITE_V2_REPORT.md) | ZenzLite v2 研究開発レポート（71 構成の探索） |
-| [`docs/SECRETS_SETUP.md`](docs/SECRETS_SETUP.md) | 初期セットアップ（人の手が必要な手順だけ。GitHub Release `assets-v1` / Hugging Face 両対応） |
-| [`ASSETS.md`](ASSETS.md) | 辞書・モデルの SHA-256 と取得方法（Release `assets-v1` / Hugging Face `ASSETS_BASE_URL`） |
-| [`data/README.md`](data/README.md)・[`data/assets.json`](data/assets.json) | `data/` のファイル一覧・ハッシュ・置き場のメタデータ |
+| [`docs/SECRETS_SETUP.md`](docs/SECRETS_SETUP.md) | 初期セットアップ（人の手が必要な手順だけ） |
+| [`data/README.md`](data/README.md) | 辞書・モデルの SHA-256 と取得方法 |
+| [`data/assets.json`](data/assets.json) | `data/` のファイル一覧・ハッシュ・置き場のメタデータ |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md)・[`SECURITY.md`](SECURITY.md)・[`PRIVACY.md`](PRIVACY.md) | 貢献・セキュリティ・プライバシー（`DTT-JP/sweet-ime-lite` 宛て） |
 | [`docs/ADVANCED.md`](docs/ADVANCED.md) ほか | 上流 Sweet IME のドキュメント（設定・エンジン比較など。未変更部分あり） |
 
