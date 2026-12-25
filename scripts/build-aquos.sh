@@ -14,9 +14,9 @@
 #   KEYSTORE_PASSWORD  password of KEYSTORE_PATH
 #   KEY_ALIAS          key alias in KEYSTORE_PATH (default: sweetaquos3)
 #   KEY_PASSWORD       key password (default: KEYSTORE_PASSWORD)
-#   VERSION            versionName (default: 3.0.0-aquos3)
-#   VERSION_CODE       versionCode (default: 30000)
-#   APK_NAME           output file name (default: SweetIME-Lite-v3-armv7a.apk)
+#   VERSION            versionName (default: 3.0.2-sw2.4.0)
+#   VERSION_CODE       versionCode (default: 30002)
+#   APK_NAME           output file name (default: SweetIME-Lite-v3.0.2-sw2.4.0-armv7a.apk)
 #   WORK, OUT          work / output dirs (default: build/aquos/work, build/aquos/out)
 #   ASSETS_VERIFY      set to 0 to skip the SHA-256 check of the dictionary / ZenzLite model
 set -euo pipefail
@@ -24,9 +24,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK="${WORK:-$ROOT/build/aquos/work}"
 OUT="${OUT:-$ROOT/build/aquos/out}"
-VERSION="${VERSION:-3.0.0-aquos3}"
-VERSION_CODE="${VERSION_CODE:-30000}"
-APK_NAME="${APK_NAME:-SweetIME-Lite-v3-armv7a.apk}"
+VERSION="${VERSION:-3.0.2-sw2.4.0}"
+VERSION_CODE="${VERSION_CODE:-30002}"
+APK_NAME="${APK_NAME:-SweetIME-Lite-v3.0.2-sw2.4.0-armv7a.apk}"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 

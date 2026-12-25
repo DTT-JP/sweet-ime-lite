@@ -34,7 +34,7 @@ body:
     attributes:
       label: SweetIME Lite のバージョン
       description: Releases や設定アプリの「このアプリについて・診断」で確認できます。
-      placeholder: "例: v2.4.0-aquos3"
+      placeholder: "例: v3.0.2-sw2.4.0"
     validations:
       required: true
   - type: input

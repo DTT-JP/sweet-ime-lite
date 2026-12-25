@@ -3,9 +3,14 @@ resolver = "3"
 members = ["crates/engine", "crates/dictc", "crates/cli", "crates/server", "crates/tsf", "crates/tsf-shim", "crates/zenz", "crates/settings", "crates/ui", "crates/installer", "crates/fcitx5", "crates/android", "crates/macos", "crates/sign", "crates/core-ipc", "crates/core-server", "crates/core-client", "crates/core-broker"]
 
 [workspace.package]
-version = "3.0.0"
+version = "3.0.2"
 edition = "2024"
 license = "MIT"
+
+# SweetIME Lite versioning (see docs/VERSIONING.md):
+# v<Lite>-sw<Upstream>  (release.yml reads this upstream suffix).
+[workspace.metadata.sweet-lite]
+upstream = "2.4.0"
 
 [workspace.dependencies]
 fst = "0.4"
