@@ -68,22 +68,28 @@ base64 -i aquos3.keystore -o keystore.b64
 
 ## 4. 辞書とモデルを取得する
 
-ビルド時の辞書・モデルは Hugging Face の公開リポジトリ `DTT-JP/sweet-ime-lite-assets` にあります。
+ビルド時の辞書・モデルは Hugging Face の公開リポジトリに置いています。
+
+- 辞書: `DTT-JP/sweet-ime-lite-assets`
+- モデル: 専用モデルリポジトリ `DTT-JP/zenzlite-v3-xsmall-iq4xs`（Collection **SweetIME Lite**: <https://huggingface.co/collections/dtt-jp/sweetime-lite-6b2e3657d9826b02a58eca7a>）
+
 `scripts/fetch-assets.sh` はこの URL を既定値として使うため、通常は追加設定なしで取得できます。
 取得するファイル名・サイズ・SHA-256 は [`../data/assets.json`](../data/assets.json) に記載されています。
 
-別の公開ホストを使う場合のみ、`ASSETS_BASE_URL` を設定します。
+別の公開ホストを使う場合のみ、`ASSETS_BASE_URL`（辞書）・`MODEL_BASE_URL`（モデル）を設定します。
 GitHub Actions ではリポジトリ変数、ローカルでは環境変数として指定します。
 
 ```sh
 ASSETS_BASE_URL=https://huggingface.co/DTT-JP/sweet-ime-lite-assets/resolve/main \
+MODEL_BASE_URL=https://huggingface.co/DTT-JP/zenzlite-v3-xsmall-iq4xs/resolve/main \
   bash scripts/fetch-assets.sh
 ```
 
-- `ASSETS_BASE_URL` は公開ファイルを置いたディレクトリのベース URL を指定してください。
+- `ASSETS_BASE_URL` / `MODEL_BASE_URL` は公開ファイルを置いたディレクトリのベース URL を指定してください（`https://hf.co/<repo>/resolve/main` の短縮形も可）。
 - 独自の GitHub Release を使う場合は `ASSETS_BASE_URL` に Release のダウンロード URL
   （例: `https://github.com/DTT-JP/sweet-ime-lite/releases/download/assets-v3`）を設定し、
   `data/assets.json` に記載された名前でアセットを添付します。
+- `system.dict`（任意のフル辞書）は既定の Hugging Face ホストに無いため、`ASSETS_FULL_DICT_URL` かローカル生成で用意します（[`../data/README.md`](../data/README.md)）。
 
 ## 5. アプリ内アップデートの参照先を確認（1 行）
 

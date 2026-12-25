@@ -1,18 +1,44 @@
 //! Live conversion and suggestions while the reading is being composed.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::romaji::Composer;
+use crate::system_load::LoadState;
 use crate::{Conversion, ConverterApi, english, special, typo};
 
 use super::{
     Composing, KANA_TYPO_MARGIN, MIN_KANA_TYPO_KEYS, Session, explicit_spelling_overrides,
 };
 
-const SUGGESTION_LIMIT: usize = 5;
 const SYMBOL_SUGGESTIONS: usize = 2;
 const TYPO_SUGGESTION_BUDGET: Duration = Duration::from_millis(4);
 const TYPO_REPLACEMENT_MARGIN: i32 = 1000;
+
+/// How many live requests `auto_low_load` has skipped (logged/exposed by the
+/// AQUOS fork's diagnostics so a chosen ZL model never looks silently dead).
+static LOW_LOAD_SKIPS: AtomicU64 = AtomicU64::new(0);
+
+/// Whether a live request would be skipped for `options` and `load`.
+/// Plain function so the rule is unit-testable without a busy CPU.
+fn live_request_skipped(options: &crate::Options, load: LoadState) -> bool {
+    options.auto_low_load && load.is_low_load()
+}
+
+fn note_low_load_skip() {
+    LOW_LOAD_SKIPS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Number of live-request lookups skipped so far by `auto_low_load`.
+pub fn live_low_load_skips() -> u64 {
+    LOW_LOAD_SKIPS.load(Ordering::Relaxed)
+}
+
+/// Resets the skip counter (tests only).
+#[cfg(test)]
+pub fn reset_live_low_load_skips() {
+    LOW_LOAD_SKIPS.store(0, Ordering::Relaxed);
+}
 
 #[derive(Clone)]
 pub(super) struct LiveConversion {
@@ -134,10 +160,20 @@ impl Session {
         true
     }
 
+    /// Whether `auto_low_load` is switching live refinement off right now.
+    ///
+    /// Frontends (SweetIME Lite) show this in their diagnostics instead of
+    /// silently starving the selected ZenzLite/Zenz model while the system is
+    /// busy.
+    pub fn live_blocked_by_low_load(&self) -> bool {
+        live_request_skipped(&self.options, crate::system_load::state())
+    }
+
     /// The reading and left context of the live conversion shown now, for
     /// refining it in the background (e.g. with a neural reranker).
     pub fn live_request(&self) -> Option<(String, String)> {
-        if self.options.auto_low_load && crate::system_load::state().is_low_load() {
+        if self.live_blocked_by_low_load() {
+            note_low_load_skip();
             return None;
         }
         let live = self
@@ -226,6 +262,7 @@ impl Session {
     /// Recomputes live conversion and suggestions after a composing edit.
     pub(super) fn refresh(&mut self, conv: &dyn ConverterApi) {
         let restricted = self.is_restricted();
+        let limit = self.suggestion_limit.max(1);
         let c = &mut self.comp;
         let previous_typo = c.live_typo.take();
         let prev_live = c.live.take();
@@ -262,7 +299,10 @@ impl Session {
         } else {
             2
         };
-        let suggest = self.options.suggestions
+        // Restricted fields (password / private tab) and private mode must
+        // never surface learned history or user dictionary predictions.
+        let suggest = !restricted
+            && self.options.suggestions
             && c.after.is_empty()
             && settled.chars().count() >= min_suggest_chars;
         let unresolved = typo::has_unresolved_romaji(&settled);
@@ -287,7 +327,7 @@ impl Session {
                     &settled,
                     live_ctx,
                     min_step_cost,
-                    if suggest { SUGGESTION_LIMIT } else { 0 },
+                    if suggest { limit } else { 0 },
                     min_suggest_chars,
                 );
                 preconverted_settled = converted;
@@ -490,7 +530,7 @@ impl Session {
                 && let Some(best) = conv.convert(&settled, &[], 1).into_iter().next()
             {
                 let surface = best.surface();
-                if surface != shown && c.suggestions.len() < SUGGESTION_LIMIT {
+                if surface != shown && c.suggestions.len() < limit {
                     c.suggestions.push(surface);
                 }
                 live_best = Some(best);
@@ -502,11 +542,11 @@ impl Session {
                     .filter(|&symbol| symbol != shown)
                     // Symbol readings include common words (かける, ばつ), so
                     // leave room for predictions; conversion lists all symbols.
-                    .take(SYMBOL_SUGGESTIONS.min(SUGGESTION_LIMIT - c.suggestions.len()))
+                    .take(SYMBOL_SUGGESTIONS.min(limit - c.suggestions.len()))
                     .map(str::to_owned),
             );
             if let Some(fix) = correction.filter(|fix| fix.surface != shown)
-                && c.suggestions.len() < SUGGESTION_LIMIT
+                && c.suggestions.len() < limit
             {
                 c.suggestions.push(fix.surface.clone());
                 c.typo_suggestion = Some(fix);
@@ -525,13 +565,13 @@ impl Session {
             } else {
                 conv.predict_with_conversion(
                     reading,
-                    SUGGESTION_LIMIT,
+                    limit,
                     live_best.as_ref(),
                     min_suggest_chars,
                 )
             };
             for suggestion in predicted {
-                if c.suggestions.len() == SUGGESTION_LIMIT {
+                if c.suggestions.len() == limit {
                     break;
                 }
                 if suggestion != shown && !c.suggestions.contains(&suggestion) {
@@ -543,13 +583,13 @@ impl Session {
             // so the suggestion list stays visible for any settled reading.
             if self.options.always_show_suggestions
                 && !reading.is_empty()
-                && c.suggestions.len() < SUGGESTION_LIMIT
+                && c.suggestions.len() < limit
             {
-                for candidate in conv.convert(reading, &[], SUGGESTION_LIMIT) {
+                for candidate in conv.convert(reading, &[], limit) {
                     let surface = candidate.surface();
                     if surface != shown && !c.suggestions.contains(&surface) {
                         c.suggestions.push(surface);
-                        if c.suggestions.len() == SUGGESTION_LIMIT {
+                        if c.suggestions.len() == limit {
                             break;
                         }
                     }
@@ -567,7 +607,7 @@ impl Session {
                 && shown != reading
                 && !c.suggestions.iter().any(|s| s == reading)
             {
-                if c.suggestions.len() >= SUGGESTION_LIMIT {
+                if c.suggestions.len() >= limit {
                     c.suggestions.pop();
                 }
                 c.suggestions.push(reading.to_string());
@@ -665,8 +705,203 @@ fn stable_live(refined: Option<&LiveConversion>, reading: &str, lattice: &Conver
 
 #[cfg(test)]
 mod tests {
-    use super::{Conversion, LiveConversion, stable_live};
+    use super::{Conversion, LiveConversion, live_request_skipped, stable_live};
     use crate::Segment;
+    use crate::system_load::LoadState;
+
+    #[test]
+    fn auto_low_load_skips_live_only_when_enabled_and_loaded() {
+        let mut options = crate::Options::default();
+        assert!(options.auto_low_load, "auto_low_load is on by default");
+        let cpu = LoadState {
+            high_cpu: true,
+            high_memory: false,
+        };
+        let mem = LoadState {
+            high_cpu: false,
+            high_memory: true,
+        };
+        assert!(live_request_skipped(&options, cpu));
+        assert!(live_request_skipped(&options, mem));
+        assert!(!live_request_skipped(&options, LoadState::NORMAL));
+        options.auto_low_load = false;
+        assert!(!live_request_skipped(
+            &options,
+            LoadState {
+                high_cpu: true,
+                high_memory: true,
+            }
+        ));
+        let mut session = crate::Session::new();
+        session.options.auto_low_load = false;
+        assert!(!session.live_blocked_by_low_load());
+
+        let before = super::live_low_load_skips();
+        super::note_low_load_skip();
+        assert_eq!(super::live_low_load_skips(), before + 1);
+        super::reset_live_low_load_skips();
+        assert_eq!(super::live_low_load_skips(), 0);
+    }
+
+    #[test]
+    fn apply_live_updates_only_the_current_reading() {
+        let mut s = crate::Session::new();
+        s.options.live_conversion = true;
+        s.comp.live = Some(LiveConversion {
+            reading: "きょう".into(),
+            surface: "京".into(),
+            last_segment_start_byte: None,
+        });
+        assert_eq!(s.live_request().map(|(r, _)| r), Some("きょう".into()));
+        assert!(!s.apply_live("あした", "明日"));
+        assert_eq!(s.comp.live.as_ref().unwrap().surface, "京");
+        assert!(s.apply_live("きょう", "今日"));
+        assert_eq!(s.comp.live.as_ref().unwrap().surface, "今日");
+        // Same surface again: nothing to repaint, but still the refined preview.
+        assert!(!s.apply_live("きょう", "今日"));
+        assert_eq!(
+            s.comp.refined.as_ref().map(|r| r.surface.as_str()),
+            Some("今日")
+        );
+        // A new reading replaces the preview, and a stale result is ignored.
+        s.comp.live = Some(LiveConversion {
+            reading: "きょうは".into(),
+            surface: "今日は".into(),
+            last_segment_start_byte: None,
+        });
+        assert!(!s.apply_live("きょう", "今日"));
+        assert_eq!(s.comp.live.as_ref().unwrap().surface, "今日は");
+    }
+
+    /// AQUOS fork: composing suggestions pull prefix predictions ordered
+    /// learning history > user dictionary > system dictionary, deduplicated,
+    /// capped at the session suggestion_limit (desktop 5, AQUOS 12), and
+    /// restricted/private fields never surface learned history.
+    #[test]
+    fn aquos_prefix_predictions_order_learning_user_system_and_limit() {
+        use crate::dict::SourceEntry;
+        let dir = std::env::temp_dir().join(format!(
+            "sweet-ime-aquos-predictions-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut entries = vec![SourceEntry {
+            reading: "きょう".into(),
+            lid: 0,
+            rid: 0,
+            cost: 1000,
+            surface: "今日".into(),
+        }];
+        let longer = [
+            ("きょうかい", "境界"),
+            ("きょうしつ", "教室"),
+            ("きょうだい", "兄弟"),
+            ("きょうと", "京都"),
+            ("きょうみ", "興味"),
+            ("きょうりょく", "協力"),
+            ("きょうそう", "競争"),
+            ("きょうよう", "教養"),
+            ("きょうちょう", "強調"),
+            ("きょうれつ", "強烈"),
+            ("きょうかしょ", "教科書"),
+            ("きょうぐう", "境遇"),
+            ("きょうこ", "強化"),
+            ("きょうふ", "恐怖"),
+        ];
+        for (i, (reading, surface)) in longer.iter().enumerate() {
+            entries.push(SourceEntry {
+                reading: (*reading).into(),
+                lid: 0,
+                rid: 0,
+                cost: 1200 + i as i16 * 10,
+                surface: (*surface).into(),
+            });
+        }
+        let mut bytes = Vec::new();
+        crate::dict::build(
+            &mut bytes,
+            entries,
+            &["名詞,一般,*,*,*,*,*".into()],
+            &[0i16],
+        )
+        .unwrap();
+        let p = dir.join("tiny.dict");
+        std::fs::write(&p, bytes).unwrap();
+        let dict = crate::Dictionary::open(&p).unwrap();
+        let unk = dict.unknown_id();
+        let mut history = crate::UserHistory::new();
+        history.learn("きょう", "今日の特別な候補", unk, unk);
+        let mut user = crate::UserDictionary::new();
+        user.add("きょう", "京様式", "名詞", "").unwrap();
+        let conv = crate::Converter::new(dict)
+            .with_history(history)
+            .with_user_dict(user);
+
+        // Desktop default: 5 suggestions, learning first then user dictionary.
+        let default_preds = conv.predict("きょ", crate::DEFAULT_SUGGESTION_LIMIT);
+        assert_eq!(default_preds.len(), 5, "{default_preds:?}");
+        assert_eq!(default_preds[0], "今日の特別な候補");
+        assert_eq!(default_preds[1], "京様式");
+
+        let mut session = crate::Session::new();
+        session.options.live_conversion = false;
+        session.options.suggestions = true;
+        session.suggestion_limit = 12;
+        assert!(session.handle(&conv, crate::Key::Char('き')));
+        assert!(session.handle(&conv, crate::Key::Char('ょ')));
+        let list = session.candidates().expect("suggestion list");
+        assert_eq!(list.kind, crate::ListKind::Suggestion);
+        assert_eq!(list.items.len(), 12, "{:?}", list.items);
+        let learned = list
+            .items
+            .iter()
+            .position(|s| s == "今日の特別な候補")
+            .expect("learned prediction first page");
+        let user_pos = list
+            .items
+            .iter()
+            .position(|s| s == "京様式")
+            .expect("user dictionary prediction");
+        let system_pos = list
+            .items
+            .iter()
+            .position(|s| s == "今日")
+            .expect("system dictionary prediction");
+        assert_eq!(learned, 0, "{:?}", list.items);
+        assert!(learned < user_pos && user_pos < system_pos, "{:?}", list.items);
+        let unique: std::collections::HashSet<_> = list.items.iter().collect();
+        assert_eq!(unique.len(), list.items.len(), "duplicates: {:?}", list.items);
+        assert!(list.items.len() > default_preds.len());
+
+        // Cached and fresh scans agree for both limits (5 and 12).
+        assert_eq!(conv.predict("きょ", 5), default_preds);
+        assert_eq!(conv.predict("きょ", 12).len(), 12);
+
+        // A private field (password / secret tab) suppresses predictions
+        // entirely, so learned history and the user dictionary never surface.
+        let mut private = crate::Session::new();
+        private.options.live_conversion = false;
+        private.options.suggestions = true;
+        private.suggestion_limit = 12;
+        private.private = true;
+        private.handle(&conv, crate::Key::Char('き'));
+        private.handle(&conv, crate::Key::Char('ょ'));
+        assert!(private.candidates().is_none());
+        assert!(!private.preedit().text.contains("今日の特別な候補"));
+
+        // Private mode setting also stops predictions from being shown.
+        let mut pm = crate::Session::new();
+        pm.options.live_conversion = false;
+        pm.options.suggestions = true;
+        pm.options.private_mode = true;
+        pm.suggestion_limit = 12;
+        pm.handle(&conv, crate::Key::Char('き'));
+        pm.handle(&conv, crate::Key::Char('ょ'));
+        assert!(pm.candidates().is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn conv(segs: &[(&str, &str)]) -> Conversion {
         Conversion {

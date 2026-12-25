@@ -15,6 +15,7 @@ mod url;
 
 use conversion::{Converting, SegState, SegmentSource};
 use live::{LiveConversion, LiveTypo};
+pub use live::live_low_load_skips;
 pub use options::{
     AnimationSpeed, AppIconStyle, CandidateFontWeight, CandidateNumberLabelStyle, ModeIconStyle,
     Options, PunctuationStyle, ReadingColor, TypedInputStyle,
@@ -22,6 +23,9 @@ pub use options::{
 
 const MIN_KANA_TYPO_KEYS: usize = 8;
 const KANA_TYPO_MARGIN: i32 = 3200;
+/// Default cap on composing suggestions (desktop). The AQUOS fork raises
+/// [`Session::suggestion_limit`] to 12 for its candidate strip.
+pub const DEFAULT_SUGGESTION_LIMIT: usize = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -589,6 +593,9 @@ pub struct Session {
     conv: Option<Converting>,
     commit: String,
     pub page_size: usize,
+    /// Maximum number of composing suggestions shown at once (5 by default,
+    /// 12 on the AQUOS fork's candidate strip).
+    pub suggestion_limit: usize,
     pub options: Options,
     /// The text field is private (a password, a private browser window):
     /// nothing typed there is learned. Set by the frontend.
@@ -665,6 +672,7 @@ impl Session {
             conv: None,
             commit: String::new(),
             page_size: 9,
+            suggestion_limit: DEFAULT_SUGGESTION_LIMIT,
             options: Options::default(),
             private: false,
             capture_feedback: false,

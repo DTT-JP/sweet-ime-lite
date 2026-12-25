@@ -50,10 +50,13 @@ jobs:
       - name: "Fetch dictionary and ZenzLite model (v3: sw02_d7000_k1024r.dict + v3_xsmall-iq4wte-p192.swz)"
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          # 未設定なら GitHub Release assets-v1（DTT-JP/sweet-ime-lite）から取得。
-          # リポジトリ変数 ASSETS_BASE_URL を設定すると 1 変数で Hugging Face 等に切り替わる:
-          #   https://huggingface.co/DTT-JP/sweet-ime-lite-assets/resolve/main
+          # 既定は Hugging Face から取得: 辞書は DTT-JP/sweet-ime-lite-assets、
+          # モデルは専用モデルリポジトリ（DTT-JP/zenzlite-v3-xsmall-iq4xs）。
+          # リポジトリ変数 ASSETS_BASE_URL / MODEL_BASE_URL でそれぞれの取得先を上書きできる:
+          #   ASSETS_BASE_URL = https://huggingface.co/DTT-JP/sweet-ime-lite-assets/resolve/main
+          #   MODEL_BASE_URL  = https://huggingface.co/DTT-JP/zenzlite-v3-xsmall-iq4xs/resolve/main
           ASSETS_BASE_URL: ${{ vars.ASSETS_BASE_URL }}
+          MODEL_BASE_URL: ${{ vars.MODEL_BASE_URL }}
         run: bash scripts/fetch-assets.sh
 
       - name: Prepare signing key

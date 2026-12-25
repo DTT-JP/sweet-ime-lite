@@ -28,8 +28,10 @@ import java.util.List;
  *       sw02_d7000_k1024r) and assets/zenzlite.swz (v3_xsmall-iq4wte-p192) and
  *       are copied once per app update into {@code files/dicts/} and
  *       {@code files/models/}.</li>
- *   <li>Optional profiles download from DTT-JP/sweet-ime-lite-assets on
- *       Hugging Face (SHA-256 verified) or are imported from the device.</li>
+ *   <li>Optional profiles download from Hugging Face (dictionaries from
+ *       DTT-JP/sweet-ime-lite-assets, models from their dedicated model
+ *       repositories) with SHA-256 verification, or are imported from the
+ *       device.</li>
  *   <li>The chosen profile ids are saved in SharedPreferences and applied to
  *       the native engine immediately with {@link Native#switchAssets}.</li>
  * </ul>
@@ -266,6 +268,7 @@ final class AssetStore {
     static String applySelection(Context c, String dictId, String modelId) {
         String bundledError = ensureBundled(c);
         if (bundledError != null) return bundledError;
+
 
         String note = "";
         File dict = resolveDict(c, dictId);

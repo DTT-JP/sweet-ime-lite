@@ -70,7 +70,7 @@ final class Prefs {
     static final String DIAG_LAST_KEY_IME = "diag_last_key_ime";
     /** Active dictionary profile id (see AssetCatalog; default "d7000"). */
     static final String ASSET_DICT_ID = "asset_dict_id";
-    /** Active model profile id: "none", "xsmall192", "sweetzenz384" or "imported:<file>". */
+    /** Active model profile id: "none", "xsmall192", "w3apf", "q8wte", "sweetzenz384" or "imported:<file>". */
     static final String ASSET_MODEL_ID = "asset_model_id";
 
     private Prefs() {}

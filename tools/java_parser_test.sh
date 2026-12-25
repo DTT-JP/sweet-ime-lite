@@ -34,6 +34,8 @@ s = s.replace('System.loadLibrary("sweet_android");', '// loadLibrary removed fo
 open(sys.argv[2], 'w', encoding='utf-8').write(s)
 EOF
 cp "$ROOT/tools/ParserTest.java" "$WORK/src/io/github/sweetime/ParserTest.java"
+cp "$SRC/ZlDiagnostics.java" "$WORK/src/io/github/sweetime/ZlDiagnostics.java"
 "$JAVAC" --release 17 -encoding UTF-8 -classpath "$ANDROID_JAR" \
-    -d "$WORK/classes" "$WORK/src/io/github/sweetime/Native.java" "$WORK/src/io/github/sweetime/ParserTest.java"
+    -d "$WORK/classes" "$WORK/src/io/github/sweetime/Native.java" \
+    "$WORK/src/io/github/sweetime/ZlDiagnostics.java" "$WORK/src/io/github/sweetime/ParserTest.java"
 "$JAVA" -cp "$WORK/classes" io.github.sweetime.ParserTest
