@@ -24,6 +24,10 @@
 | `zenzlite.swz`（`v3_xsmall-iq4wte-p192.swz`、xsmall p192） | 12,394,176 B | `735dbca22ef4f599c6c352a70c41e6aff7462b657847a83b7b40dec572ec201f` |
 | `system.dict`（任意・フル辞書） | 86,552,617 B | `3431e97fe8d9575f767ddc1a7888ef3c525a32deaa871d1733c489d87d781e03` |
 
+`system.dict` は既定の Hugging Face ホストでは配信していません。必要な場合は
+`scripts/build-dictionary.ps1 -Output data/system.dict` で生成するか、`ASSETS_FULL_DICT_URL` にファイルの直接 URL を指定して
+`bash scripts/fetch-assets.sh --with-full-dict` を実行してください。既存の `data/system.dict` は同コマンドで SHA-256 を検証します。
+
 アプリ内の「辞書・モデル切替」で選べる任意プロファイル（`assets.json` の `profiles` / `hf_upload_files`）:
 
 | 種類 | ファイル | サイズ | SHA-256 |
@@ -36,4 +40,4 @@
 - `scripts/build-aquos.sh` は `data/system-aquos.dict` と `data/zenzlite.swz` を `assets/system.dict`・`assets/zenzlite.swz` として APK に同梱します
   （初回起動時に `files/dicts/sw02_d7000_k1024r.dict` と `files/models/v3_xsmall-iq4wte-p192.swz` へコピー）。
 - 任意プロファイルは APK に入れず、アプリから Hugging Face（`DTT-JP/sweet-ime-lite-assets`）を取得するか端末から読み込みます。
-- `data/system.dict`（フル辞書）は任意です（`--with-full-dict` で取得。無くても `cargo test` の該当テストはスキップされます）。
+- `data/system.dict`（フル辞書）は任意です（上記の方法で用意します。無くても `cargo test` の該当テストはスキップされます）。

@@ -43,7 +43,7 @@
       "bytes": 86552617,
       "sha256": "3431e97fe8d9575f767ddc1a7888ef3c525a32deaa871d1733c489d87d781e03",
       "required": false,
-      "note": "上流フル辞書（任意・--with-full-dict で取得）"
+      "note": "上流フル辞書（任意。既定のHugging Faceホストでは配信していないため、ASSETS_FULL_DICT_URLまたはローカル生成で取得）"
     }
   ],
   "profiles": [

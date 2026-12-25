@@ -14,7 +14,7 @@
 # Usage:
 #   bash scripts/fetch-assets.sh                  # download from Hugging Face
 #   bash scripts/fetch-assets.sh --from=DIR       # copy from a local folder instead
-#   bash scripts/fetch-assets.sh --with-full-dict # also data/system.dict (86 MB, optional, for tests)
+#   bash scripts/fetch-assets.sh --with-full-dict # also data/system.dict; requires a local file or ASSETS_FULL_DICT_URL
 #   bash scripts/fetch-assets.sh --force          # re-fetch even when a valid file already exists
 #
 # Hosting switch (one environment variable; optional because Hugging Face is the default):
@@ -26,6 +26,7 @@
 #
 # Environment:
 #   ASSETS_BASE_URL  host base URL (default: Hugging Face)
+#   ASSETS_FULL_DICT_URL  direct URL for optional system.dict (not on the default host)
 #   GITHUB_TOKEN     optional token, for a private GitHub repository
 set -euo pipefail
 
@@ -33,6 +34,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DATA="$ROOT/data"
 BASE_URL="${ASSETS_BASE_URL:-https://huggingface.co/DTT-JP/sweet-ime-lite-assets/resolve/main}"
 BASE_URL="${BASE_URL%/}"
+FULL_DICT_URL="${ASSETS_FULL_DICT_URL:-}"
 FROM=""
 WITH_FULL=0
 FORCE=0
@@ -73,6 +75,16 @@ FILES=(
   "zenzlite.swz|v3_xsmall-iq4wte-p192.swz|735dbca22ef4f599c6c352a70c41e6aff7462b657847a83b7b40dec572ec201f|12394176"
 )
 if [ "$WITH_FULL" = "1" ]; then
+  if [ -z "$FROM" ] && [ -z "$FULL_DICT_URL" ]; then
+    full_dict_sha=""
+    if [ "$FORCE" != "1" ] && [ -f "$DATA/system.dict" ]; then
+      full_dict_sha="$(sha256_of "$DATA/system.dict")"
+    fi
+    if [ "$full_dict_sha" != "3431e97fe8d9575f767ddc1a7888ef3c525a32deaa871d1733c489d87d781e03" ]; then
+      echo "ERROR: --with-full-dict requires a verified data/system.dict or ASSETS_FULL_DICT_URL; the default host does not provide system.dict." >&2
+      exit 1
+    fi
+  fi
   FILES+=("system.dict|system.dict|3431e97fe8d9575f767ddc1a7888ef3c525a32deaa871d1733c489d87d781e03|86552617")
 fi
 
@@ -109,7 +121,11 @@ for spec in "${FILES[@]}"; do
     echo "Copying $src"
     cp "$src" "$target.part"
   else
-    url="$BASE_URL/$asset"
+    if [ "$dest" = "system.dict" ] && [ -n "$FULL_DICT_URL" ]; then
+      url="$FULL_DICT_URL"
+    else
+      url="$BASE_URL/$asset"
+    fi
     echo "Downloading $url"
     auth=()
     case "$url" in
@@ -122,7 +138,7 @@ for spec in "${FILES[@]}"; do
     if ! curl -fsSL --retry 3 --retry-delay 2 --proto '=https' "${auth[@]}" -o "$target.part" "$url"; then
       rm -f "$target.part"
       echo "ERROR: ダウンロードに失敗しました: $url" >&2
-      echo "       ASSETS_BASE_URL ($BASE_URL) に $asset があるか確認してください（data/assets.json）。" >&2
+      echo "       ダウンロード元URLに $asset があるか確認してください（data/assets.json）。" >&2
       exit 1
     fi
   fi
