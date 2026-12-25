@@ -173,7 +173,10 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     private View undoButton;
     private View cloudButton;
     private boolean cloudEnabled;
+    private boolean destroyed;
     private final ExecutorService cloudWorker = Executors.newSingleThreadExecutor();
+    private final ExecutorService assetWorker = Executors.newSingleThreadExecutor();
+    private boolean zenzliteSwitching;
     private Future<?> cloudLookup;
     private long cloudRequestId;
     private UndoTarget undoTarget;
@@ -421,6 +424,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
 
     @Override
     public void onDestroy() {
+        destroyed = true;
         main.removeCallbacksAndMessages(null);
         cancelAquosTimer();
         stopClearRepeat();
@@ -431,6 +435,7 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
         cancelLive();
         cancelCloud();
         cloudWorker.shutdownNow();
+        assetWorker.shutdownNow();
         refineThread.quitSafely();
         if (clipboardPanel != null) clipboardPanel.setInputActive(false, effectivePrivate());
         if (clipChip != null) clipChip.setActive(false, effectivePrivate());
@@ -2535,20 +2540,34 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     /** Quick ZenzLite v2 switch (quick menu): swaps the model between the
      *  bundled default (標準 xsmall p192) and 「モデルなし」. */
     private void toggleZenzlite() {
+        if (zenzliteSwitching) {
+            Toast.makeText(this, "切り替え中です…", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        zenzliteSwitching = true;
         boolean toNone = !AssetCatalog.MODEL_NONE_ID.equals(AssetStore.activeModelId(this));
         String dictId = AssetStore.activeDictId(this);
         String modelId = toNone ? AssetCatalog.MODEL_NONE_ID : AssetCatalog.defaultModel().id;
-        String err = AssetStore.applySelection(getApplicationContext(), dictId, modelId);
-        if (err != null && !err.isEmpty()) {
-            Toast.makeText(this, err, Toast.LENGTH_LONG).show();
-        }
-        if (ctx != 0) Native.reloadOptions(ctx);
-        loadAquosPrefs();
-        boolean active = !toNone && zlEnabled;
-        String note = active ? "（有効）" : toNone ? "（モデルなし）" : "（未搭載）";
-        Toast.makeText(this, "ZenzLite v2: " + (toNone ? "オフ" : "オン") + note,
-                Toast.LENGTH_SHORT).show();
-        updateAquosStatus();
+        Toast.makeText(this, "ZenzLite v2: 切り替え中…", Toast.LENGTH_SHORT).show();
+        assetWorker.execute(() -> {
+            final String err = AssetStore.applySelection(getApplicationContext(), dictId, modelId);
+            main.post(() -> {
+                if (destroyed) return;
+                zenzliteSwitching = false;
+                if (ctx != 0) Native.reloadOptions(ctx);
+                loadAquosPrefs();
+                if (err != null && !err.isEmpty()) {
+                    Toast.makeText(this, err, Toast.LENGTH_LONG).show();
+                } else {
+                    boolean active = !toNone && zlEnabled;
+                    String note = active ? "（有効）" : toNone ? "（モデルなし）" : "（未搭載）";
+                    Toast.makeText(this, "ZenzLite v2: " + (toNone ? "オフ" : "オン") + note,
+                            Toast.LENGTH_SHORT).show();
+                }
+                updateAquosStatus();
+                renderAquosPanel();
+            });
+        });
     }
 
     private static String aquosLayoutLabel(int layout) {
