@@ -182,6 +182,20 @@ pub trait ConverterApi: Send + Sync {
         best: Option<&Conversion>,
         min_tail_chars: usize,
     ) -> Vec<String>;
+    /// Like [`predict_with_conversion`](Self::predict_with_conversion), but
+    /// also ranks candidates with the committed `left_context`. Transports
+    /// that do not support it fall back to `predict_with_conversion`.
+    fn predict_with_conversion_in_context(
+        &self,
+        text: &str,
+        n: usize,
+        best: Option<&Conversion>,
+        min_tail_chars: usize,
+        left_context: &str,
+    ) -> Vec<String> {
+        let _ = left_context;
+        self.predict_with_conversion(text, n, best, min_tail_chars)
+    }
     fn abbreviations(&self, reading: &str) -> Vec<String>;
     fn english_words_enabled(&self) -> bool;
     fn loanword_for(&self, word: &str) -> Option<String>;
@@ -418,6 +432,24 @@ impl ConverterApi for Converter {
         min_tail_chars: usize,
     ) -> Vec<String> {
         Converter::predict_with_conversion(self, text, n, best, min_tail_chars)
+    }
+
+    fn predict_with_conversion_in_context(
+        &self,
+        text: &str,
+        n: usize,
+        best: Option<&Conversion>,
+        min_tail_chars: usize,
+        left_context: &str,
+    ) -> Vec<String> {
+        Converter::predict_with_conversion_in_context(
+            self,
+            text,
+            n,
+            best,
+            min_tail_chars,
+            left_context,
+        )
     }
 
     fn abbreviations(&self, reading: &str) -> Vec<String> {
@@ -1128,19 +1160,103 @@ impl Converter {
         best: Option<&Conversion>,
         min_tail_chars: usize,
     ) -> Vec<String> {
-        let mut out = self.predict(text, n);
-        if out.len() >= n {
+        self.predict_with_conversion_in_context(text, n, best, min_tail_chars, "")
+    }
+
+    /// Like [`Converter::predict_with_conversion`], but ranks candidates with
+    /// the committed text before the composition (`left_context`):
+    ///
+    /// * whole-reading completions connect from the lattice's left-context
+    ///   BOS state (after て/っ) via `predict_context_previous`, so the
+    ///   connection cost reflects the committed text;
+    /// * when `best` is `None`, the context-aware conversion
+    ///   ([`Converter::convert_best`]) is used instead of the context-free one;
+    /// * when the plain completions fill every slot, up to half the list is
+    ///   kept for predictions derived from the conversion, instead of dropping
+    ///   them completely.
+    ///
+    /// An empty `left_context` keeps the original, context-free behaviour and
+    /// order exactly.
+    pub fn predict_with_conversion_in_context(
+        &self,
+        text: &str,
+        n: usize,
+        best: Option<&Conversion>,
+        min_tail_chars: usize,
+        left_context: &str,
+    ) -> Vec<String> {
+        if n == 0 {
+            return Vec::new();
+        }
+        if left_context.is_empty() {
+            let mut out = self.predict(text, n);
+            if out.len() < n {
+                let computed;
+                let best = if best.is_some() {
+                    best
+                } else {
+                    computed = self.convert(text, &[], 1);
+                    computed.first()
+                };
+                self.append_conversion_predictions(&mut out, text, n, best, min_tail_chars);
+            }
             return out;
         }
+        let context_previous = self.predict_context_previous(left_context);
+        let mut out = self.predict_after(text, n, context_previous);
         let computed;
         let best = if best.is_some() {
             best
         } else {
-            computed = self.convert(text, &[], 1);
+            computed = self.convert_best(text, &[], left_context);
             computed.first()
         };
-        let Some((last, head)) = best.and_then(|conv| conv.segments.split_last()) else {
+        if out.len() < n {
+            self.append_conversion_predictions(&mut out, text, n, best, min_tail_chars);
             return out;
+        }
+        // The plain completions fill the list. Keep up to half of it for
+        // predictions derived from the (context) conversion, which used to be
+        // dropped without ever being consulted.
+        let mut from_conversion = Vec::new();
+        self.append_conversion_predictions(&mut from_conversion, text, n, best, min_tail_chars);
+        if !from_conversion.is_empty() {
+            let reserve = from_conversion.len().min(n.div_ceil(2));
+            out.truncate(n - reserve);
+            for prediction in from_conversion {
+                if out.len() >= n {
+                    break;
+                }
+                if !out.contains(&prediction) {
+                    out.push(prediction);
+                }
+            }
+        }
+        out
+    }
+
+    /// Connection state for completions typed right after `left_context`:
+    /// the lattice's て/っ BOS state (after て-form the next word often
+    /// continues a verb or auxiliary), used as the `previous` POS for
+    /// connection costs. `None` when the context has no such state.
+    fn predict_context_previous(&self, left_context: &str) -> Option<u16> {
+        let (bos_rid, _, _) = self.context_bos_state(left_context);
+        (bos_rid != 0).then_some(bos_rid)
+    }
+
+    /// Appends predictions that complete the unfinished word at the end of the
+    /// best conversion `best`: the penultimate-prefix, tail, and noun-tail
+    /// paths.
+    fn append_conversion_predictions(
+        &self,
+        out: &mut Vec<String>,
+        text: &str,
+        n: usize,
+        best: Option<&Conversion>,
+        min_tail_chars: usize,
+    ) {
+        let Some((last, head)) = best.and_then(|conv| conv.segments.split_last()) else {
+            return;
         };
         let mut surface: Option<String> = None;
         let previous = head
@@ -1173,7 +1289,7 @@ impl Converter {
                     let s = surface
                         .get_or_insert_with(|| head.iter().map(|s| s.surface.as_str()).collect());
                     Self::append_predictions(
-                        &mut out,
+                        out,
                         preds,
                         &s[..s.len() - penultimate.surface.len()],
                         n,
@@ -1187,7 +1303,7 @@ impl Converter {
             if !preds.is_empty() {
                 let s = surface
                     .get_or_insert_with(|| head.iter().map(|s| s.surface.as_str()).collect());
-                Self::append_predictions(&mut out, preds, s, n);
+                Self::append_predictions(out, preds, s, n);
             }
         }
         // If no completion fits the bunsetsu, a noun in it may already
@@ -1225,11 +1341,10 @@ impl Converter {
                     for w in &last.words[..=i] {
                         full_prefix.push_str(&w.surface);
                     }
-                    Self::append_predictions(&mut out, preds, &full_prefix, n);
+                    Self::append_predictions(out, preds, &full_prefix, n);
                 }
             }
         }
-        out
     }
 
     /// Scores `readings` until `budget` elapses (or all readings when
@@ -1268,4 +1383,100 @@ fn is_suru_form(surface: &str) -> bool {
         surface,
         "し" | "さ" | "す" | "せ" | "する" | "すれ" | "しろ" | "せよ"
     )
+}
+
+#[cfg(test)]
+mod predict_context_tests {
+    use super::*;
+    use crate::dict::{SourceEntry, build};
+
+    /// A tiny dictionary where the reading きょうはし… has three
+    /// whole-reading completions while the conversion 今日は|し has a tail し
+    /// that completes to 鹿 / 城.
+    fn tiny_converter(label: &str) -> Converter {
+        let features = vec![
+            "名詞,一般,*,*,*,*,*".to_string(),
+            "助詞,係助詞,*,*,*,*,は".to_string(),
+        ];
+        let entry = |reading: &str, lid: u16, cost: i16, surface: &str| SourceEntry {
+            reading: reading.into(),
+            lid,
+            rid: lid,
+            cost,
+            surface: surface.into(),
+        };
+        let entries = vec![
+            entry("きょう", 0, 1000, "今日"),
+            entry("は", 1, 0, "は"),
+            entry("し", 0, 1200, "仕"),
+            entry("きょうはしご", 0, 3000, "今日は仕事"),
+            entry("きょうはしんぶん", 0, 3010, "今日は新聞"),
+            entry("きょうはしあい", 0, 3020, "今日は試合"),
+            entry("しか", 0, 1000, "鹿"),
+            entry("しろ", 0, 1100, "城"),
+        ];
+        let mut bytes = Vec::new();
+        build(&mut bytes, entries, &features, &[0i16; 4]).unwrap();
+        let dir = std::env::temp_dir().join(format!(
+            "sweet-ime-predict-context-{}-{label}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tiny.dict");
+        std::fs::write(&path, bytes).unwrap();
+        let dict = Dictionary::open(&path).unwrap();
+        let conv = Converter::new(dict);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+        conv
+    }
+
+    #[test]
+    fn full_plain_completions_keep_room_for_conversion_predictions() {
+        let conv = tiny_converter("room");
+        conv.configure(false, false);
+        // Legacy order: the whole-reading completions fill n=2 and the
+        // conversion's tail completion (今日は鹿) is never consulted.
+        let legacy = conv.predict_with_conversion("きょうはし", 2, None, 1);
+        assert_eq!(legacy, ["今日は仕事", "今日は試合"], "{legacy:?}");
+        // An empty left context keeps that legacy result exactly.
+        assert_eq!(
+            conv.predict_with_conversion_in_context("きょうはし", 2, None, 1, ""),
+            legacy
+        );
+        // With committed text before the composition, the last slot is kept
+        // for the conversion-derived prediction (今日は|し + 鹿).
+        let with_context =
+            conv.predict_with_conversion_in_context("きょうはし", 2, None, 1, "これは");
+        assert_eq!(with_context, ["今日は仕事", "今日は鹿"], "{with_context:?}");
+        // A larger limit gives every conversion prediction its place after the
+        // plain ones.
+        let wide = conv.predict_with_conversion_in_context("きょうはし", 5, None, 1, "これは");
+        assert_eq!(
+            wide,
+            [
+                "今日は仕事",
+                "今日は試合",
+                "今日は新聞",
+                "今日は鹿",
+                "今日は城"
+            ],
+            "{wide:?}"
+        );
+    }
+
+    #[test]
+    fn populated_context_without_te_state_keeps_legacy_order() {
+        // The lattice's context state (after て/っ) becomes the connection
+        // source for whole-reading completions; a context without such a
+        // state leaves the connection source neutral.
+        let conv = tiny_converter("neutral");
+        conv.configure(false, false);
+        let legacy = conv.predict_with_conversion("きょうはし", 5, None, 1);
+        assert_eq!(
+            conv.predict_with_conversion_in_context("きょうはし", 5, None, 1, "これは"),
+            legacy
+        );
+        assert_eq!(conv.predict_context_previous("これは"), None);
+    }
 }

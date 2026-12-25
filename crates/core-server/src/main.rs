@@ -824,8 +824,10 @@ fn sanitize_request(request: Request) -> Result<Request, &'static str> {
             n,
             best,
             min_tail_chars,
+            left_context,
         } => {
             check_text(&text, MAX_TEXT_CHARS)?;
+            check_text(&left_context, MAX_CONTEXT_CHARS)?;
             if let Some(conversion) = best.as_ref() {
                 check_conversion(conversion)?;
             }
@@ -834,6 +836,7 @@ fn sanitize_request(request: Request) -> Result<Request, &'static str> {
                 n: n.min(MAX_CANDIDATES),
                 best,
                 min_tail_chars,
+                left_context,
             })
         }
         Request::Abbreviations { reading } => {
@@ -961,11 +964,12 @@ fn handle(converter: &Arc<Converter>, cancels: &CancelRegistry, request: Request
                 min_step_cost,
             );
             let predictions = (suggest_limit > 0 && spans.is_empty()).then(|| {
-                converter.predict_with_conversion(
+                converter.predict_with_conversion_in_context(
                     &text,
                     suggest_limit,
                     conversion.as_ref(),
                     min_tail_chars,
+                    &left_context,
                 )
             });
             Response::LiveStep {
@@ -979,11 +983,13 @@ fn handle(converter: &Arc<Converter>, cancels: &CancelRegistry, request: Request
             n,
             best,
             min_tail_chars,
-        } => Response::Strings(converter.predict_with_conversion(
+            left_context,
+        } => Response::Strings(converter.predict_with_conversion_in_context(
             &text,
             n,
             best.as_ref(),
             min_tail_chars,
+            &left_context,
         )),
         Request::Abbreviations { reading } => Response::Strings(converter.abbreviations(&reading)),
         Request::EnglishWordsEnabled => Response::Bool(converter.english_words_enabled()),
@@ -1164,6 +1170,7 @@ mod tests {
                 n: 3,
                 best: Some(huge_word_conv),
                 min_tail_chars: 1,
+                left_context: String::new(),
             })
             .is_err()
         );

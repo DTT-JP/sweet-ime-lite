@@ -226,6 +226,8 @@ pub enum Request {
         n: usize,
         best: Option<Conversion>,
         min_tail_chars: usize,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        left_context: String,
     },
     Abbreviations {
         reading: String,
