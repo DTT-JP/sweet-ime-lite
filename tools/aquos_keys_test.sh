@@ -164,9 +164,15 @@ assert 'ei == null' in ev and 'InputType.TYPE_NULL' in ev and 'return false;' in
 # preview/composing/candidates)
 aqbody = method_body(ime, 'private boolean handleAquosKey(int keyCode, KeyEvent event)')
 assert re.search(r'if \(AquosKeys\.isClearOrBack\(keyCode\)\) \{\s*'
-                 r'if \(!isAquosHoldingInput\(\)\) return false;\s*'
+                 r'if \(!isAquosHoldingInput\(\)\) \{\s*'
+                 r'if \(keyCode == KeyEvent\.KEYCODE_BACK \|\| keyCode == KeyEvent\.KEYCODE_ESCAPE\) \{\s*'
+                 r'if \(event\.getRepeatCount\(\) == 0\) closeIme\(\);\s*'
+                 r'return true;\s*'
+                 r'\}\s*'
+                 r'return false;\s*'
+                 r'\}\s*'
                  r'return handleAquosClearKey\(keyCode, event\);', aqbody), \
-    'Idle BACK/DEL must pass through (return false)'
+    'Idle BACK/ESCAPE must close the IME (closeIme); idle DEL passes through (return false)'
 assert re.search(r'if \(AquosKeys\.isCenter\(keyCode\)\) \{\s*'
                  r'if \(!isAquosHoldingInput\(\)\) return false;\s*'
                  r'if \(event\.getRepeatCount\(\) > 0\) return true;\s*'
@@ -357,6 +363,77 @@ assert 'F2=Camera' not in (keys + ime + settings) and 'F4=Browser' not in (keys 
 # Rotation support: SettingsActivity handles config changes (no portrait lock)
 assert 'android:configChanges="orientation|screenSize|keyboardHidden|keyboard|screenLayout|smallestScreenSize"' in manifest
 assert 'screenOrientation' not in manifest
+
+
+# --- 実機バグ7件 (fix/aquos-7bugs) ---------------------------------------
+# #1 long single-line texts scroll left-right (marquee) while focused / shown.
+assert 'marqueeOnFocus(' in settings and 'TruncateAt.MARQUEE' in settings, \
+    'SettingsActivity must marquee long single-line text instead of truncating it'
+for needle in ['marqueeOnFocus(row.title, rowActive)', 'marqueeOnFocus(row.value, rowActive)']:
+    assert needle in method_body(settings, 'private void applyRowFocus(Row row, boolean focused)'), \
+        f'applyRowFocus missing {needle}'
+assert 'titleBar.setMarqueeRepeatLimit(-1)' in settings, 'header title must marquee when long'
+assert 'AQUOS_CANDIDATE_MAX_LINES' in ime and 'setMaxLines(AQUOS_CANDIDATE_MAX_LINES)' in ime, \
+    'long candidate chips must not be silently cut at 4 lines'
+assert 'scrollAquosSelectedCell(' in ime and 'setMarqueeRepeatLimit(-1)' in ime, \
+    'long candidates / status note must be readable (scroll / marquee)'
+assert 'scrollAquosSelectedCell(keyCode)' in aqbody, 'D-pad must scroll a tall selected candidate first'
+
+# #2 update / notes bodies are D-pad reading steps (top to bottom) before the buttons.
+assert 'boolean textStep;' in settings and 'private void addTextStep(TextView t)' in settings
+assert 'addTextStep(t);' in method_body(settings, 'private void addHeading(String title)'), \
+    'headings must be registered as D-pad text steps'
+assert 'addTextStep(t);' in method_body(settings, 'private TextView addNote(String s)'), \
+    'notes must be registered as D-pad text steps'
+mf = method_body(settings, 'private void moveFocus(int dir)')
+assert 'if (scrollFocusedText(dir)) return;' in mf and 'navDir = dir;' in mf, \
+    'moveFocus must scroll long text steps page by page before moving to the next item'
+assert 'private boolean scrollFocusedText(int dir)' in settings
+assert 'scrollTextStepIntoView(chosen.view, navDir >= 0)' in method_body(settings, 'private void requestRowFocus(int index)')
+assert 'if (row.textStep)' in method_body(settings, 'private void activateRow(Row row)'), \
+    'Center on a text step must not activate anything'
+assert "if (r.textStep) return" in settings
+assert 'notes.length() > 8000' in settings and 'notes.substring(0, 800)' not in settings, \
+    'release notes must be shown in full (the 800-char cut hid the end of the notes)'
+
+# #3 12-key jump numbers on every sub-page too (1..9, *, 0, # auto-assigned per row).
+assert 'private int takeAutoJump()' in settings
+nr = method_body(settings, 'private Row newRow(int jump, String titleText, Supplier<String> valueText,')
+assert 'if (jump < 0) jump = takeAutoJump();' in nr, 'sub-page rows must get automatic jump numbers'
+assert 'int jump = takeAutoJump();' in method_body(settings, 'private Row addFieldRow(String label, EditText edit)')
+assert 'nextAutoJump = page.equals(MAIN) ? -1 : 0;' in settings, \
+    'auto jump numbering must reset per sub-page (top menu keeps its explicit 0..11 jumps)'
+
+# #4 close the IME on purpose (quick menu 「IMEを閉じる」 / idle 戻る).
+assert '"IMEを閉じる"' in ime and 'private void closeIme()' in ime
+close_body = method_body(ime, 'private void closeIme()')
+assert 'requestHideSelf(0)' in close_body, 'closeIme must call requestHideSelf(0)'
+assert 'static final String[] AQUOS_QUICK_LABELS' in ime
+ql = ime[ime.index('AQUOS_QUICK_LABELS = {'):ime.index('};', ime.index('AQUOS_QUICK_LABELS = {'))]
+assert 'IMEを閉じる' in ql, 'quick menu must offer IMEを閉じる'
+assert '6 IMEを閉じる' in ime
+assert 'KEYCODE_1 + AQUOS_QUICK_LABELS.length - 1' in ime, 'quick menu keys 1..6 must cover all entries'
+qk = method_body(ime, 'private boolean handleAquosQuickKey(int keyCode, KeyEvent event)')
+assert 'aquosQuickActivate(keyCode - KeyEvent.KEYCODE_1)' in qk
+
+# #5 ZL稼働 shows from the start of the model run (Native.refine) until it ends.
+assert 'private boolean zlRunning;' in ime
+jobrun = method_body(ime, 'public void run()')
+assert jobrun.index('setZlRunning(this, true)') < jobrun.index('Native.refine(reading, left)') \
+       < jobrun.index('setZlRunning(this, false)'), \
+    'ZL稼働 must turn on before Native.refine() starts and off when the job ends'
+assert 'zlActive && (zlRunning || zlLive)' in ime, 'the badge must show while zlRunning'
+assert 'setZlRunning(null, false)' in method_body(ime, 'private void cancelLive()'), \
+    'cancel must clear the running indicator'
+assert 'private void setZlRunning(LiveJob job, boolean running)' in ime
+
+# #6 toggle / cycle row values are re-evaluated so 自動確認 OFF actually shows OFF.
+assert 'row.valueText = valueText;' in nr, 'newRow must keep the value supplier'
+ra = method_body(settings, 'private void refreshAll()')
+assert 'r.valueText.get()' in ra, 'refreshAll must re-evaluate every row value supplier'
+assert 'refreshers.add(this::updateUpdate);' in method_body(settings, 'private void updatePage()'), \
+    'update page action row must refresh its value (更新 / 確認 / 取消) with refreshAll'
+assert '"アップデートを自動で確認"' in settings and 'Updater.AUTO_CHECK' in settings
 
 print('Source guards OK: consolidated SettingsActivity, Center/soft keys, SoftkeyBar, rotation, measured key table')
 EOF
