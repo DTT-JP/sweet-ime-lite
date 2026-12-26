@@ -1913,9 +1913,17 @@ public final class SweetIme extends InputMethodService implements KeyboardView.L
     }
 
     /**
-     * `#`: ケータイ入力 is the S-Shoin punctuation loop (`#` → 、, `##` → 。,
-     * `###` → ？, `####` → ！, `#####` → ・, `######` → 　, then loops).
-     * ポケベル入力: `#` does nothing. Never changes modes.
+     * `#`: the punctuation loop of the current character type (aquos.rs
+     * `punct_cycle`). Continuous taps advance and loop back to the first entry.
+     *
+     * ケータイ入力:
+     * - あ漢 / あいう / アイウ: `、` `。` `？` `！` `・` `　`
+     * - ｱｲｳ: `､` `｡` `?` `!` `･` ` ` (half-width, including `?` `!`)
+     * - abc / ABC / 123 / 記号: `.` `,` `?` `!` `-` `_` ` ` (half-width)
+     * - ａｂｃ / ＡＢＣ / １２３: `．` `，` `？` `！` `－` `＿` `　`
+     * ポケベル入力: the same half-width loop in the half-width modes
+     * (ｱｲｳ / abc / ABC / 123 / 記号); the full-width modes keep the S-Shoin rule
+     * (`#` does nothing). Never changes modes; the state machine decides.
      */
     private boolean aquosPoundKey() {
         if (aquos == 0) return false;

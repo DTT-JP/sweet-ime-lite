@@ -36,16 +36,34 @@
 //!     falls back to [`cycle_char_variant`] on the character before the cursor
 //!     (`は` … pause … `*` → `ば` → `ぱ` → `は`), and the same helper cycles
 //!     half-width kana with combining marks (`ﾊ` → `ﾊ\u{ff9e}` → `ﾊ\u{ff9f}` → `ﾊ`).
-//!   - `#` in ケータイ入力 is the punctuation loop `、` `。` `？` `！` `・` `　`
-//!     ([`PUNCT_CYCLE`]; continuous taps advance and loop back to `、`). In
-//!     ポケベル入力 `#` does nothing (`*` / `#` are never symbols in ポケベル).
+//!   - `#` is the punctuation loop of the current character type
+//!     ([`punct_cycle`]; continuous taps advance and loop back to the first
+//!     entry; a pending character of another kind is finalised first):
+//!     - 全角かな系 (あ漢 / あいう / アイウ): `、` `。` `？` `！` `・` `　`
+//!       ([`PUNCT_CYCLE`])
+//!     - ｱｲｳ (half-width katakana): `､` `｡` `?` `!` `･` ` `
+//!       ([`PUNCT_CYCLE_HALF_KANA`]; `?` `!` and the space are half-width too)
+//!     - abc / ABC / 123 / 記号: `.` `,` `?` `!` `-` `_` ` `
+//!       ([`PUNCT_CYCLE_HALF_ASCII`], all half-width)
+//!     - ａｂｃ / ＡＢＣ / １２３: `．` `，` `？` `！` `－` `＿` `　`
+//!       ([`PUNCT_CYCLE_FULL_ASCII`])
+//!     In ポケベル入力 `#` is the same half-width loop in the half-width modes
+//!     (ｱｲｳ / abc / ABC / 123 / 記号), and does nothing in the full-width modes
+//!     (あ漢 / あいう / アイウ / ａｂｃ / ＡＢＣ / １２３) — the S-Shoin rule
+//!     (`*` / `#` are never symbols in the full-width ポケベル matrix).
 //!   Neither key is ever stolen for Shift or menus.
 //! * **ポケベル入力 (2-touch)** uses the exact S-Shoin measured 10×10 matrix
 //!   ([`PAGER_ROWS`]): rows 1〜5 / 7 / 9 → kana, row 6 / 7 / 8 → full-width
 //!   Latin, symbols and emoji, rows 9 / 0 → full-width digits, `04` → `゛`,
 //!   `05` → `゜` (the spacing voiced / semi-voiced marks emitted directly as
 //!   characters, not combined with the previous kana), and `80` emits nothing.
-//!   Every ASCII-looking letter, digit or symbol is FULL-WIDTH.
+//!   In the full-width modes (あ漢 / あいう / アイウ / ａｂｃ / ＡＢＣ) every
+//!   ASCII-looking letter, digit or symbol is FULL-WIDTH. In the half-width
+//!   modes (ｱｲｳ / abc / ABC / 123 / 記号) the matrix output is converted to
+//!   half-width ([`pager_cell_output`]): ｱｲｳ yields half-width katakana with
+//!   the combining `ﾞ` / `ﾟ` (か → ｶ, ゛ → ﾞ, so 21 04 → ｶﾞ), abc respects
+//!   one-shot Shift (Ａ → a / A), ABC is always upper case, 123 yields ASCII
+//!   digits and 記号 joins the ASCII symbols (`?` `!` `(` `)` `#` `_` …).
 //! * **ケータイ入力 (multi-tap)** digit loops follow S-Shoin: `4` loops
 //!   `たちつてとっ`, `8` loops `やゆよゃゅょ`, `0` loops `わをんゎー〜　`;
 //!   `1 2 3 5 6 7 9` keep their plain kana rows.
@@ -380,6 +398,44 @@ static HIRAGANA_ROWS: [&str; 10] = [
 /// `######` → 　 (full-width space), `#######` → 、 …
 pub const PUNCT_CYCLE: [&str; 6] = ["、", "。", "？", "！", "・", "　"];
 
+/// `#` punctuation loop for ｱｲｳ (half-width katakana): everything is
+/// half-width, including `?` `!` and the space.
+pub const PUNCT_CYCLE_HALF_KANA: [&str; 6] = ["､", "｡", "?", "!", "･", " "];
+
+/// `#` punctuation loop for abc / ABC / 123 / 記号 (half-width ASCII set).
+pub const PUNCT_CYCLE_HALF_ASCII: [&str; 7] = [".", ",", "?", "!", "-", "_", " "];
+
+/// `#` punctuation loop for ａｂｃ / ＡＢＣ / １２３ (full-width ASCII set).
+pub const PUNCT_CYCLE_FULL_ASCII: [&str; 7] = ["．", "，", "？", "！", "－", "＿", "　"];
+
+/// The `#` punctuation loop of `mode` (see the constants above).
+pub fn punct_cycle(mode: InputMode) -> &'static [&'static str] {
+    match mode {
+        InputMode::Kanji | InputMode::Hiragana | InputMode::Katakana => &PUNCT_CYCLE,
+        InputMode::HalfKatakana => &PUNCT_CYCLE_HALF_KANA,
+        InputMode::FullAlpha | InputMode::FullAlphaUpper | InputMode::FullDigit => {
+            &PUNCT_CYCLE_FULL_ASCII
+        }
+        InputMode::Alpha | InputMode::AlphaUpper | InputMode::Digit | InputMode::Symbol => {
+            &PUNCT_CYCLE_HALF_ASCII
+        }
+    }
+}
+
+/// Whether this character type asks for half-width output: in ポケベル入力 the
+/// S-Shoin matrix cells are converted to half-width ([`pager_cell_output`])
+/// and `#` is the half-width punctuation loop.
+pub fn is_halfwidth_mode(mode: InputMode) -> bool {
+    matches!(
+        mode,
+        InputMode::HalfKatakana
+            | InputMode::Alpha
+            | InputMode::AlphaUpper
+            | InputMode::Digit
+            | InputMode::Symbol
+    )
+}
+
 /// S-Shoin measured ポケベル (2-touch) 10×10 matrix.
 ///
 /// Row = first digit, and every row lists its ten columns in phone order
@@ -424,6 +480,108 @@ fn pager_cell(first: u8, second: u8) -> Option<char> {
     let ch = row.chars().nth(col)?;
     if ch == '\0' { None } else { Some(ch) }
 }
+
+/// One character of full-width ASCII (Ａ, ０, ？, ＿, …, U+FF01..U+FF5E) to its
+/// half-width ASCII counterpart. The full-width space becomes an ASCII space,
+/// `￥` (U+FFE5) becomes `¥` (U+00A5) and the spacing voiced / semi-voiced
+/// marks `゛` / `゜` become the half-width combining `ﾞ` (U+FF9E) / `ﾟ` (U+FF9F).
+/// Anything else is left as it is.
+fn to_halfwidth_char(c: char) -> char {
+    match c {
+        '\u{3000}' => ' ',
+        '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
+        '￥' => '¥',
+        '゛' => '\u{ff9e}',
+        '゜' => '\u{ff9f}',
+        _ => c,
+    }
+}
+
+/// Hiragana / full-width katakana to the matching half-width katakana
+/// (`あ` → `ｱ`, `カ` → `ｶ`, `ー` → `ｰ`). The spacing voiced marks `゛` / `゜`
+/// become the half-width combining marks `ﾞ` (U+FF9E) / `ﾟ` (U+FF9F), so
+/// `21` `04` on the ポケベル matrix yields `ｶﾞ` and `61` `05` yields `ﾊﾟ`.
+fn halfwidth_katakana(c: char) -> Option<char> {
+    Some(match c {
+        'あ' | 'ア' => 'ｱ',
+        'い' | 'イ' => 'ｲ',
+        'う' | 'ウ' => 'ｳ',
+        'え' | 'エ' => 'ｴ',
+        'お' | 'オ' => 'ｵ',
+        'か' | 'カ' => 'ｶ',
+        'き' | 'キ' => 'ｷ',
+        'く' | 'ク' => 'ｸ',
+        'け' | 'ケ' => 'ｹ',
+        'こ' | 'コ' => 'ｺ',
+        'さ' | 'サ' => 'ｻ',
+        'し' | 'シ' => 'ｼ',
+        'す' | 'ス' => 'ｽ',
+        'せ' | 'セ' => 'ｾ',
+        'そ' | 'ソ' => 'ｿ',
+        'た' | 'タ' => 'ﾀ',
+        'ち' | 'チ' => 'ﾁ',
+        'つ' | 'ツ' => 'ﾂ',
+        'て' | 'テ' => 'ﾃ',
+        'と' | 'ト' => 'ﾄ',
+        'な' | 'ナ' => 'ﾅ',
+        'に' | 'ニ' => 'ﾆ',
+        'ぬ' | 'ヌ' => 'ﾇ',
+        'ね' | 'ネ' => 'ﾈ',
+        'の' | 'ノ' => 'ﾉ',
+        'は' | 'ハ' => 'ﾊ',
+        'ひ' | 'ヒ' => 'ﾋ',
+        'ふ' | 'フ' => 'ﾌ',
+        'へ' | 'ヘ' => 'ﾍ',
+        'ほ' | 'ホ' => 'ﾎ',
+        'ま' | 'マ' => 'ﾏ',
+        'み' | 'ミ' => 'ﾐ',
+        'む' | 'ム' => 'ﾑ',
+        'め' | 'メ' => 'ﾒ',
+        'も' | 'モ' => 'ﾓ',
+        'や' | 'ヤ' => 'ﾔ',
+        'ゆ' | 'ユ' => 'ﾕ',
+        'よ' | 'ヨ' => 'ﾖ',
+        'ら' | 'ラ' => 'ﾗ',
+        'り' | 'リ' => 'ﾘ',
+        'る' | 'ル' => 'ﾙ',
+        'れ' | 'レ' => 'ﾚ',
+        'ろ' | 'ロ' => 'ﾛ',
+        'わ' | 'ワ' => 'ﾜ',
+        'を' | 'ヲ' => 'ｦ',
+        'ん' | 'ン' => 'ﾝ',
+        'ー' => 'ｰ',
+        '゛' => '\u{ff9e}',
+        '゜' => '\u{ff9f}',
+        _ => return None,
+    })
+}
+
+/// The character a ポケベル matrix cell emits in `mode`.
+///
+/// Full-width modes (あ漢 / あいう / アイウ / ａｂｃ / ＡＢＣ) and the direct-digit
+/// １２３ mode keep the S-Shoin measured matrix cell as it is. The half-width
+/// modes convert it:
+/// - ｱｲｳ: kana → half-width katakana (`か` → `ｶ`, `は` → `ﾊ`, `ー` → `ｰ`),
+///   `゛` / `゜` → combining `ﾞ` / `ﾟ` (so 21 04 → `ｶﾞ`), full-width letters,
+///   digits and symbols → ASCII (`Ａ` → `A`, `？` → `?`, `￥` → `¥`).
+/// - abc: full-width Latin → ASCII lower case, or upper case when the
+///   one-shot Shift is armed for this character; digits and symbols → ASCII.
+/// - ABC: full-width Latin → ASCII upper case; digits and symbols → ASCII.
+/// - 123 / 記号: full-width digits, Latin and ASCII-looking symbols → ASCII
+///   and the spacing `゛` / `゜` → combining `ﾞ` / `ﾟ` (kana cells are left as
+///   they are).
+fn pager_cell_output(mode: InputMode, c: char, shifted: bool) -> char {
+    match mode {
+        InputMode::HalfKatakana => to_halfwidth_char(halfwidth_katakana(c).unwrap_or(c)),
+        InputMode::Alpha => {
+            let h = to_halfwidth_char(c);
+            if h.is_ascii_uppercase() && !shifted { h.to_ascii_lowercase() } else { h }
+        }
+        InputMode::AlphaUpper => to_halfwidth_char(c).to_ascii_uppercase(),
+        InputMode::Digit | InputMode::Symbol => to_halfwidth_char(c),
+        _ => c,
+    }
+}
 /// ケータイ入力 katakana rows (アイウ mode; unchanged by the 2026-12-25 S-Shoin
 /// measurement, which covered かな/あ漢 hiragana only).
 static KATAKANA_ROWS: [&str; 10] = [
@@ -436,27 +594,42 @@ static HALF_KATAKANA_ROWS: [&str; 10] = [
     "ﾔﾕﾖ", "ﾗﾘﾙﾚﾛ",
 ];
 /// Multi-tap letter groups for abc mode (key 0..9).
+///
+/// Key `1` starts with `.` and `,` (1–2 taps) and adds the symbols that
+/// URLs, mail addresses, paths and English need most: `@ - _ / : ' " ! ?`.
+/// (`#` opens the half-width punctuation loop `. , ? ! - _` as well.)
 static ALPHA_GROUPS: [&str; 10] = [
-    " 0", ".,!?-", "abc", "def", "ghi", "jkl", "mno", "pqrs", "tuv", "wxyz",
+    " 0", ".,@-_/:'\"!?", "abc", "def", "ghi", "jkl", "mno", "pqrs", "tuv", "wxyz",
 ];
 /// Multi-tap letter groups for ABC (half-width upper-case) mode.
 static ALPHA_UPPER_GROUPS: [&str; 10] = [
-    " 0", ".,!?-", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ",
+    " 0", ".,@-_/:'\"!?", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ",
 ];
 /// Multi-tap letter groups for ａｂｃ (full-width lower-case) mode.
+/// The `1` key mirrors `ALPHA_GROUPS[1]` with full-width symbols.
 static FULL_ALPHA_GROUPS: [&str; 10] = [
-    "　０", "．，！？－", "ａｂｃ", "ｄｅｆ", "ｇｈｉ", "ｊｋｌ", "ｍｎｏ", "ｐｑｒｓ",
+    "　０", "．，＠－＿／：’”！？", "ａｂｃ", "ｄｅｆ", "ｇｈｉ", "ｊｋｌ", "ｍｎｏ", "ｐｑｒｓ",
     "ｔｕｖ", "ｗｘｙｚ",
 ];
 /// Multi-tap letter groups for ＡＢＣ (full-width upper-case) mode.
 static FULL_ALPHA_UPPER_GROUPS: [&str; 10] = [
-    "　０", "．，！？－", "ＡＢＣ", "ＤＥＦ", "ＧＨＩ", "ＪＫＬ", "ＭＮＯ", "ＰＱＲＳ",
+    "　０", "．，＠－＿／：’”！？", "ＡＢＣ", "ＤＥＦ", "ＧＨＩ", "ＪＫＬ", "ＭＮＯ", "ＰＱＲＳ",
     "ＴＵＶ", "ＷＸＹＺ",
 ];
-/// Multi-tap symbol groups for 記号 mode.
+/// Multi-tap symbol groups for 記号 mode (key 0..9): the main half-width
+/// ASCII symbols on `1`–`5`, and the main full-width symbols / punctuation on
+/// `6`–`0`, so every common symbol of both widths is reachable in one mode.
 static SYMBOL_GROUPS: [&str; 10] = [
-    "ー〜…・", "。、．，", "「」『』（）", "？！!?", "：；／＼", "＋－×÷＝", "＠＃＄％＆",
-    "＊＾＿｜～", "＼／＜＞", "￥＄￠￡",
+    "＠＃＄％＆＊＾＿｜￥",
+    ".,!?-_'\"",
+    "@/:;#&",
+    "()[]{}<>",
+    "+-*/=%^",
+    "~|\\$¥",
+    "。、．，・…",
+    "「」『』（）【】",
+    "？！：；／＼",
+    "＋－×÷＝ー〜",
 ];
 static DIGIT_ROWS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 static FULL_DIGIT_ROWS: [&str; 10] = [
@@ -960,7 +1133,8 @@ impl AquosKeypad {
                 Some(if shifted { shift_text(&text) } else { text })
             }
             Pending::Punct { index } => {
-                Some(PUNCT_CYCLE[index % PUNCT_CYCLE.len()].to_string())
+                let cycle = punct_cycle(self.mode);
+                Some(cycle[index % cycle.len()].to_string())
             }
             Pending::PagerFirst { .. } => None,
         }
@@ -1335,31 +1509,44 @@ impl AquosKeypad {
         }
     }
 
-    /// `#`: S-Shoin measured behavior.
+    /// `#`: the punctuation loop of the current character type
+    /// ([`punct_cycle`]).
     ///
-    /// - ケータイ入力: the punctuation loop `、` `。` `？` `！` `・` `　`
-    ///   ([`PUNCT_CYCLE`]); continuous taps advance and loop back to `、`.
-    ///   A pending character of another kind is finalised first.
-    /// - ポケベル入力: nothing (`#` is never a symbol in ポケベル).
+    /// - ケータイ入力: the loop of the mode — 全角かな系 `、` `。` `？` `！` `・` `　`,
+    ///   ｱｲｳ `､` `｡` `?` `!` `･` ` `, abc / ABC / 123 / 記号 `.` `,` `?` `!` `-` `_` ` `,
+    ///   ａｂｃ / ＡＢＣ / １２３ `．` `，` `？` `！` `－` `＿` `　`. Continuous taps
+    ///   advance and loop back to the first entry. A pending character of
+    ///   another kind is finalised first.
+    /// - ポケベル入力: the same half-width loop in the half-width modes
+    ///   (ｱｲｳ / abc / ABC / 123 / 記号). In the full-width modes (あ漢 / あいう /
+    ///   アイウ / ａｂｃ / ＡＢＣ / １２３) `#` does nothing — the S-Shoin rule
+    ///   (`#` is never a symbol in the full-width ポケベル matrix).
     /// Never changes modes.
     fn pound(&mut self) -> Outcome {
         match self.layout {
-            Layout::Keta => match self.pending {
-                Some(Pending::Punct { index }) => {
-                    let next = (index + 1) % PUNCT_CYCLE.len();
-                    self.pending = Some(Pending::Punct { index: next });
-                    let text = self.current_text(self.pending.unwrap()).unwrap_or_default();
-                    self.outcome(Action::Replace, text, String::new(), true)
-                }
-                _ => {
-                    let finalize = self.take_pending();
-                    self.pending = Some(Pending::Punct { index: 0 });
-                    let text = self.current_text(self.pending.unwrap()).unwrap_or_default();
-                    self.outcome(Action::Append, text, finalize, true)
-                }
-            },
+            Layout::Keta => self.pound_loop(),
+            Layout::Pager if is_halfwidth_mode(self.mode) => self.pound_loop(),
             Layout::Pager => self.swallow(),
             Layout::Off => self.pass(),
+        }
+    }
+
+    /// The `#` punctuation loop of the current mode ([`punct_cycle`]).
+    fn pound_loop(&mut self) -> Outcome {
+        match self.pending {
+            Some(Pending::Punct { index }) => {
+                let cycle = punct_cycle(self.mode);
+                let next = (index + 1) % cycle.len();
+                self.pending = Some(Pending::Punct { index: next });
+                let text = self.current_text(self.pending.unwrap()).unwrap_or_default();
+                self.outcome(Action::Replace, text, String::new(), true)
+            }
+            _ => {
+                let finalize = self.take_pending();
+                self.pending = Some(Pending::Punct { index: 0 });
+                let text = self.current_text(self.pending.unwrap()).unwrap_or_default();
+                self.outcome(Action::Append, text, finalize, true)
+            }
         }
     }
 
@@ -1425,12 +1612,14 @@ impl AquosKeypad {
         match self.pending {
             Some(Pending::PagerFirst { first }) => {
                 // S-Shoin measured ポケベル matrix (rows 1..9, 0 × columns
-                // 1..9, 0); `80` is empty and emits nothing.
-                let Some(ch) = pager_cell(first, digit) else {
+                // 1..9, 0); `80` is empty and emits nothing. The half-width
+                // modes convert the cell to half-width ([`pager_cell_output`]).
+                let Some(raw) = pager_cell(first, digit) else {
                     self.pending = None;
                     return self.swallow();
                 };
                 let shifted = self.begin_char_shift();
+                let ch = pager_cell_output(self.mode, raw, shifted);
                 self.pending = Some(Pending::PagerChar { base: ch, variant: 0, shifted });
                 let text = self.current_text(self.pending.unwrap()).unwrap_or_default();
                 self.outcome(Action::Append, text, String::new(), true)
@@ -1770,15 +1959,14 @@ mod tests {
         k.key(3, 3000);
         let o = k.tick(3000 + DEFAULT_TIMEOUT_MS);
         assert_eq!((o.action, o.consumed, o.pending.as_str()), (Action::Tick, true, ""));
-        // The S-Shoin ポケベル matrix is the same in every character-type
-        // mode (the matrix already holds kana, full-width Latin, symbols and
-        // digits): abc mode 2,1 → か, 16 → Ａ.
+        // ポケベル half-width modes convert the S-Shoin matrix cell:
+        // abc mode 2,1 → か (kana stays kana), 16 → a (half-width, lower).
         let mut k = AquosKeypad::new(Layout::Pager, InputMode::Alpha);
         k.key(2, 100);
         assert_eq!(k.key(1, 200).text, "か");
         let o = k.key(1, 300);
         assert_eq!(o.finalize, "か");
-        assert_eq!(k.key(6, 400).text, "Ａ");
+        assert_eq!(k.key(6, 400).text, "a");
     }
 
     #[test]
@@ -1833,34 +2021,168 @@ mod tests {
     }
 
     #[test]
-    fn pager_sshoin_matrix_stays_fixed_in_half_width_katakana_mode() {
-        // S-Shoin ポケベル has one full 10×10 matrix (kana + full-width Latin
-        // + symbols + digits), so the character-type mode does not change
-        // it: HalfKatakana mode still yields the measured matrix.
+    fn pager_sshoin_matrix_in_half_width_katakana_mode_is_halfwidth() {
+        // ポケベル ｱｲｳ: the S-Shoin matrix positions stay the same, but the
+        // output is converted to half-width: kana → half-width katakana,
+        // ゛/゜ → combining ﾞ/ﾟ (ｶ + ﾞ = ｶﾞ), full-width Latin, digits and
+        // symbols → ASCII (`?` `!` `(` `)` `#` `_` `/` `¥` `&` …).
+        let cell = |first: i32, second: i32| -> String {
+            let mut k = AquosKeypad::new(Layout::Pager, InputMode::HalfKatakana);
+            k.key(first, 100);
+            k.key(second, 110).text
+        };
+        // 2,1 → ｶ, * → ｶﾞ → ｶ.
         let mut k = AquosKeypad::new(Layout::Pager, InputMode::HalfKatakana);
-        // 2,1 → か (not ｶ), * → が → か.
         k.key(2, 100);
-        assert_eq!(k.key(1, 200).text, "か");
-        assert_eq!(k.key(KEY_STAR, 250).text, "が");
-        assert_eq!(k.key(KEY_STAR, 260).text, "か");
-        // 6,1 → は, * → ば, * → ぱ, * → は.
+        assert_eq!(k.key(1, 200).text, "ｶ");
+        assert_eq!(k.key(KEY_STAR, 250).text, "ｶ\u{ff9e}");
+        assert_eq!(k.key(KEY_STAR, 260).text, "ｶ");
+        // 6,1 → ﾊ, * → ﾊﾞ, * → ﾊﾟ, * → ﾊ.
         k.key(6, 300);
-        assert_eq!(k.key(1, 400).text, "は");
-        assert_eq!(k.key(KEY_STAR, 450).text, "ば");
-        assert_eq!(k.key(KEY_STAR, 460).text, "ぱ");
-        assert_eq!(k.key(KEY_STAR, 470).text, "は");
-        // 4,3 → つ, * → っ, * → づ, * → つ.
+        assert_eq!(k.key(1, 400).text, "ﾊ");
+        assert_eq!(k.key(KEY_STAR, 450).text, "ﾊ\u{ff9e}");
+        assert_eq!(k.key(KEY_STAR, 460).text, "ﾊ\u{ff9f}");
+        assert_eq!(k.key(KEY_STAR, 470).text, "ﾊ");
+        // 4,3 → ﾂ, * → ｯ (small), * → ﾂﾞ, * → ﾂ.
         k.key(4, 500);
-        assert_eq!(k.key(3, 600).text, "つ");
-        assert_eq!(k.key(KEY_STAR, 650).text, "っ");
-        assert_eq!(k.key(KEY_STAR, 660).text, "づ");
-        assert_eq!(k.key(KEY_STAR, 670).text, "つ");
-        // 0,1 → わ; 1,6 → Ａ (full-width).
-        k.key(0, 700);
-        assert_eq!(k.key(1, 800).text, "わ");
-        let o = k.key(1, 900);
-        assert_eq!(o.finalize, "わ");
-        assert_eq!(k.key(6, 1000).text, "Ａ");
+        assert_eq!(k.key(3, 600).text, "ﾂ");
+        assert_eq!(k.key(KEY_STAR, 650).text, "ｯ");
+        assert_eq!(k.key(KEY_STAR, 660).text, "ﾂ\u{ff9e}");
+        assert_eq!(k.key(KEY_STAR, 670).text, "ﾂ");
+        // 21 04 → ｶ + ﾞ = ｶﾞ on the editor (Sim mirrors the Java preview).
+        let mut s = Sim::new(Layout::Pager, InputMode::HalfKatakana);
+        s.tap(2);
+        s.tap(1);
+        s.tap(0);
+        s.tap(4);
+        assert_eq!(s.text(), "ｶ\u{ff9e}");
+        s.tap(6);
+        s.tap(1);
+        s.tap(0);
+        s.tap(5);
+        assert_eq!(s.text(), "ｶ\u{ff9e}ﾊ\u{ff9f}");
+        // Representative cells: digits, Latin and every symbol become half-width.
+        assert_eq!(cell(0, 1), "ﾜ");
+        assert_eq!(cell(0, 4), "\u{ff9e}"); // ゛ → combining ﾞ
+        assert_eq!(cell(0, 5), "\u{ff9f}"); // ゜ → combining ﾟ
+        assert_eq!(cell(0, 6), "6");
+        assert_eq!(cell(1, 6), "A");
+        assert_eq!(cell(6, 7), "?");
+        assert_eq!(cell(6, 8), "!");
+        assert_eq!(cell(6, 9), "ｰ");
+        assert_eq!(cell(6, 0), "/");
+        assert_eq!(cell(7, 6), "¥");
+        assert_eq!(cell(7, 7), "&");
+        assert_eq!(cell(8, 2), "(");
+        assert_eq!(cell(8, 4), ")");
+        assert_eq!(cell(8, 6), "*");
+        assert_eq!(cell(8, 7), "#");
+        assert_eq!(cell(8, 8), "_");
+        assert_eq!(cell(8, 0), "");
+        // Every cell of the 100-code matrix emits no full-width ASCII and no
+        // hiragana in ｱｲｳ mode (kana, letters, digits and symbols are half-width;
+        // the emoji cells ♥ ⌚ ☎ ☕ stay as they are, 80 emits nothing).
+        for first in 0..=9u8 {
+            for second in 0..=9u8 {
+                let text = cell(first as i32, second as i32);
+                for c in text.chars() {
+                    assert!(
+                        !('\u{ff01}'..='\u{ff5e}').contains(&c),
+                        "{first}{second} = {text:?} must be half-width"
+                    );
+                    assert!(
+                        !('\u{3041}'..='\u{3096}').contains(&c) && c != '゛' && c != '゜',
+                        "{first}{second} = {text:?} must not be hiragana"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pager_full_width_modes_keep_the_sshoin_matrix() {
+        // The full-width modes keep the exact S-Shoin measured matrix: kana
+        // and full-width Latin / symbols / digits as measured.
+        for mode in [
+            InputMode::Kanji, InputMode::Hiragana, InputMode::Katakana,
+            InputMode::FullAlpha, InputMode::FullAlphaUpper,
+        ] {
+            for (first, second, want) in [
+                (2, 1, "か"), (6, 1, "は"), (1, 6, "Ａ"), (6, 7, "？"), (6, 8, "！"),
+                (8, 2, "（"), (8, 7, "＃"), (0, 6, "６"),
+            ] {
+                let mut k = AquosKeypad::new(Layout::Pager, mode);
+                k.key(first, 100);
+                assert_eq!(k.key(second, 200).text, want, "{mode:?} {first}{second}");
+            }
+        }
+    }
+
+    #[test]
+    fn pager_alpha_upper_digit_symbol_modes_convert_to_halfwidth() {
+        let cell = |mode: InputMode, first: i32, second: i32| -> String {
+            let mut k = AquosKeypad::new(Layout::Pager, mode);
+            k.key(first, 100);
+            k.key(second, 110).text
+        };
+        // abc: full-width Latin → ASCII lower; digits and ASCII-looking
+        // symbols → ASCII; kana cells stay kana.
+        let mut k = AquosKeypad::new(Layout::Pager, InputMode::Alpha);
+        k.key(1, 100);
+        assert_eq!(k.key(6, 200).text, "a");
+        // * cycles a → A → a.
+        assert_eq!(k.key(KEY_STAR, 250).text, "A");
+        assert_eq!(k.key(KEY_STAR, 260).text, "a");
+        // 2,1 → か (kana stays kana in abc mode), finalising the previous a.
+        let o = k.key(2, 300);
+        assert_eq!((o.action, o.finalize.as_str()), (Action::PendingFirst, "a"));
+        let o = k.key(1, 400);
+        assert_eq!((o.text.as_str(), o.finalize.as_str()), ("か", ""));
+        for (first, second, want) in [
+            (6, 7, "?"), (6, 8, "!"), (6, 0, "/"), (7, 6, "¥"), (7, 7, "&"),
+            (8, 2, "("), (8, 4, ")"), (8, 6, "*"), (8, 7, "#"), (8, 8, "_"),
+            (0, 6, "6"), (9, 6, "1"), (1, 6, "a"), (1, 7, "b"), (6, 1, "は"),
+        ] {
+            assert_eq!(cell(InputMode::Alpha, first, second), want, "abc {first}{second}");
+        }
+        // One-shot Shift in abc: 16 → A, then back to lower case.
+        let mut s = AquosKeypad::new(Layout::Pager, InputMode::Alpha);
+        s.key(KEY_MODE, 100);
+        s.key(1, 200);
+        let o = s.key(6, 300);
+        assert_eq!((o.action, o.text.as_str(), o.shift), (Action::Append, "A", false));
+        s.key(1, 400);
+        assert_eq!(s.key(6, 500).text, "a");
+        // ABC: always upper case, no Shift needed.
+        assert_eq!(cell(InputMode::AlphaUpper, 1, 6), "A");
+        assert_eq!(cell(InputMode::AlphaUpper, 2, 6), "F");
+        assert_eq!(cell(InputMode::AlphaUpper, 6, 7), "?");
+        assert_eq!(cell(InputMode::AlphaUpper, 6, 0), "/");
+        // 記号: symbols and punctuation come out as ASCII half-width (for
+        // example `67`→?, `84`→), `04`→ﾞ, `05`→ﾟ); the full-width symbols remain
+        // available in the full-width modes (Kanji etc.).
+        for (first, second, want) in [
+            (6, 7, "?"), (6, 8, "!"), (6, 0, "/"), (7, 6, "¥"), (7, 7, "&"),
+            (8, 2, "("), (8, 4, ")"), (8, 6, "*"), (8, 7, "#"), (8, 8, "_"),
+            (1, 6, "A"), (0, 6, "6"), (2, 1, "か"), (0, 4, "\u{ff9e}"), (0, 5, "\u{ff9f}"),
+        ] {
+            assert_eq!(cell(InputMode::Symbol, first, second), want, "記号 {first}{second}");
+        }
+        // 記号 mode matrix: no full-width ASCII and no spacing ゛ / ゜ in any cell.
+        for first in 0..=9u8 {
+            for second in 0..=9u8 {
+                let text = cell(InputMode::Symbol, first as i32, second as i32);
+                assert!(
+                    !text.chars().any(|c| ('\u{ff01}'..='\u{ff5e}').contains(&c)
+                        || c == '゛' || c == '゜'),
+                    "記号 {first}{second} = {text:?} must be half-width"
+                );
+            }
+        }
+        // 123 in ポケベル is the direct half-width digit (each key is the digit).
+        let mut d = AquosKeypad::new(Layout::Pager, InputMode::Digit);
+        assert_eq!(d.key(7, 100).text, "7");
+        assert_eq!(d.key(8, 200).text, "8");
     }
 
     #[test]
@@ -2401,6 +2723,264 @@ mod tests {
         let mut k = kp();
         k.key(KEY_POUND, 100);
         assert_eq!(k.mode(), InputMode::Kanji);
+    }
+
+    #[test]
+    fn pound_key_loop_is_mode_dependent_in_keta() {
+        // The `#` loop of every character type: full-width kana, half-width
+        // katakana (half-width ? ! and space), half-width ASCII, full-width ASCII.
+        assert_eq!(PUNCT_CYCLE, ["、", "。", "？", "！", "・", "　"]);
+        assert_eq!(PUNCT_CYCLE_HALF_KANA, ["､", "｡", "?", "!", "･", " "]);
+        assert_eq!(PUNCT_CYCLE_HALF_ASCII, [".", ",", "?", "!", "-", "_", " "]);
+        assert_eq!(PUNCT_CYCLE_FULL_ASCII, ["．", "，", "？", "！", "－", "＿", "　"]);
+        let cases: [(InputMode, &[&str]); 11] = [
+            (InputMode::Kanji, &PUNCT_CYCLE),
+            (InputMode::Hiragana, &PUNCT_CYCLE),
+            (InputMode::Katakana, &PUNCT_CYCLE),
+            (InputMode::HalfKatakana, &PUNCT_CYCLE_HALF_KANA),
+            (InputMode::Alpha, &PUNCT_CYCLE_HALF_ASCII),
+            (InputMode::AlphaUpper, &PUNCT_CYCLE_HALF_ASCII),
+            (InputMode::Digit, &PUNCT_CYCLE_HALF_ASCII),
+            (InputMode::Symbol, &PUNCT_CYCLE_HALF_ASCII),
+            (InputMode::FullAlpha, &PUNCT_CYCLE_FULL_ASCII),
+            (InputMode::FullAlphaUpper, &PUNCT_CYCLE_FULL_ASCII),
+            (InputMode::FullDigit, &PUNCT_CYCLE_FULL_ASCII),
+        ];
+        for (mode, cycle) in cases {
+            assert_eq!(punct_cycle(mode), cycle, "{mode:?}");
+            let mut k = AquosKeypad::new(Layout::Keta, mode);
+            // Every entry, then wrap back to the first.
+            for (i, want) in cycle.iter().chain(cycle.iter()).enumerate() {
+                let o = k.key(KEY_POUND, 100 + i as u64);
+                let action = if i == 0 { Action::Append } else { Action::Replace };
+                assert_eq!(
+                    (o.action, o.text.as_str(), o.consumed, o.mode),
+                    (action, *want, true, mode),
+                    "{mode:?} # tap {}", i + 1
+                );
+                assert_eq!(o.pending, *want, "{mode:?} pending");
+            }
+            // あいう直入力: the preview is returned as finalize when `#`
+            // replaces a pending kana (in あ漢 the engine reading already holds it).
+            let mut d = AquosKeypad::new(Layout::Keta, mode);
+            d.key(2, 100); // か (or its half-width/alpha equivalent)
+            let o = d.key(KEY_POUND, 110);
+            assert_eq!((o.action, o.consumed, o.text.as_str()), (Action::Append, true, cycle[0]));
+            if mode == InputMode::Kanji {
+                assert_eq!(o.finalize, "", "あ漢 kana is already in the engine reading");
+            } else {
+                assert!(!o.finalize.is_empty(), "{mode:?} pending kana must be finalised first");
+            }
+            // A digit after the loop finalises the punctuation and starts the next char.
+            let o = d.key(1, 120);
+            let next = d.current_text(d.pending.unwrap()).unwrap();
+            let want_fin = if mode == InputMode::Kanji { "" } else { cycle[0] };
+            assert_eq!(
+                (o.action, o.text.as_str(), o.finalize.as_str()),
+                (Action::Append, next.as_str(), want_fin),
+                "{mode:?} digit after the # loop"
+            );
+        }
+        // The half-width modes never emit full-width ？ ！ or the full-width space.
+        for mode in [InputMode::HalfKatakana, InputMode::Alpha, InputMode::AlphaUpper, InputMode::Digit, InputMode::Symbol] {
+            for entry in punct_cycle(mode) {
+                assert!(
+                    !entry.chars().any(|c| ('\u{ff01}'..='\u{ff5e}').contains(&c) || c == '\u{3000}'),
+                    "{mode:?} `#` emitted full-width {entry:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn pound_key_in_pager_is_halfwidth_loop_in_halfwidth_modes_only() {
+        // ポケベル: the half-width modes (ｱｲｳ / abc / ABC / 123 / 記号) get the
+        // half-width punctuation loop; the full-width modes keep the S-Shoin
+        // rule (`#` does nothing).
+        let half_modes: [(InputMode, &[&str]); 5] = [
+            (InputMode::HalfKatakana, &PUNCT_CYCLE_HALF_KANA),
+            (InputMode::Alpha, &PUNCT_CYCLE_HALF_ASCII),
+            (InputMode::AlphaUpper, &PUNCT_CYCLE_HALF_ASCII),
+            (InputMode::Digit, &PUNCT_CYCLE_HALF_ASCII),
+            (InputMode::Symbol, &PUNCT_CYCLE_HALF_ASCII),
+        ];
+        for (mode, cycle) in half_modes {
+            assert!(is_halfwidth_mode(mode));
+            let mut k = AquosKeypad::new(Layout::Pager, mode);
+            for (i, want) in cycle.iter().chain(cycle.iter()).enumerate() {
+                let o = k.key(KEY_POUND, 100 + i as u64);
+                let action = if i == 0 { Action::Append } else { Action::Replace };
+                assert_eq!(
+                    (o.action, o.text.as_str(), o.consumed, o.mode, o.layout),
+                    (action, *want, true, mode, Layout::Pager),
+                    "{mode:?} pager # tap {}", i + 1
+                );
+            }
+            // `#` while a second digit is waited for drops the first digit and
+            // starts the loop; `#` after a resolved character finalises it first.
+            // 123 types each digit directly, so there the pending digit is
+            // finalised instead of a waiting first digit being dropped.
+            let want_finalize = if mode == InputMode::Digit { "3" } else { "" };
+            let mut k = AquosKeypad::new(Layout::Pager, mode);
+            k.key(3, 100);
+            let o = k.key(KEY_POUND, 110);
+            assert_eq!(
+                (o.action, o.text.as_str(), o.finalize.as_str(), o.pending.as_str()),
+                (Action::Append, cycle[0], want_finalize, cycle[0]),
+                "{mode:?} pager # after a first digit"
+            );
+            let mut k = AquosKeypad::new(Layout::Pager, mode);
+            k.key(2, 100);
+            let first = k.key(1, 110);
+            let o = k.key(KEY_POUND, 120);
+            assert_eq!(
+                (o.action, o.text.as_str(), o.finalize.as_str()),
+                (Action::Append, cycle[0], first.text.as_str()),
+                "{mode:?} pager # after a resolved char"
+            );
+            // `*` while the `#` loop is pending does nothing in ポケベル.
+            let o = k.key(KEY_STAR, 130);
+            assert_eq!((o.action, o.consumed, o.pending.as_str()), (Action::Noop, true, cycle[0]));
+        }
+        // Full-width modes: `#` is still a consumed no-op (leading and pending).
+        for mode in [
+            InputMode::Kanji, InputMode::Hiragana, InputMode::Katakana,
+            InputMode::FullAlpha, InputMode::FullAlphaUpper, InputMode::FullDigit,
+        ] {
+            assert!(!is_halfwidth_mode(mode));
+            let mut k = AquosKeypad::new(Layout::Pager, mode);
+            let o = k.key(KEY_POUND, 100);
+            assert_eq!(
+                (o.action, o.text.as_str(), o.consumed, o.pending.as_str()),
+                (Action::Noop, "", true, ""),
+                "{mode:?} leading pager #"
+            );
+            k.key(2, 200);
+            k.key(1, 210);
+            let before = k.pending_display();
+            let o = k.key(KEY_POUND, 220);
+            assert_eq!(
+                (o.action, o.text.as_str(), o.consumed, o.pending.as_str()),
+                (Action::Noop, "", true, before.as_str()),
+                "{mode:?} pager # with a pending char"
+            );
+        }
+    }
+
+    #[test]
+    fn alpha_one_key_has_punctuation_and_url_symbols() {
+        // abc / ABC key 1: `.` `.` `,` `@` `-` `_` `/` `:` `'` `"` `!` `?` — `.` and
+        // `,` need only 1–2 taps, and the URL / mail / path symbols are on the
+        // same key. 0 stays ` 0`.
+        let alpha_one = ".,@-_/:'\"!?";
+        assert_eq!(ALPHA_GROUPS[1], alpha_one);
+        assert_eq!(ALPHA_UPPER_GROUPS[1], alpha_one);
+        assert_eq!(ALPHA_GROUPS[0], " 0");
+        assert_eq!(ALPHA_UPPER_GROUPS[0], " 0");
+        assert_eq!(alpha_one.chars().count(), 11);
+        // Every old symbol (.,!?-) is still there, plus @ _ / : ' ".
+        for c in ['.', ',', '!', '?', '-', '@', '_', '/', ':', '\'', '"'] {
+            assert!(alpha_one.contains(c), "abc key 1 is missing {c:?}");
+        }
+        // First two taps are . and ,; then the whole span cycles and loops.
+        for mode in [InputMode::Alpha, InputMode::AlphaUpper] {
+            let mut k = AquosKeypad::new(Layout::Keta, mode);
+            let chars: Vec<char> = alpha_one.chars().collect();
+            for (i, want) in chars.iter().enumerate() {
+                let o = k.key(1, 100 + i as u64);
+                let action = if i == 0 { Action::Append } else { Action::Replace };
+                assert_eq!(
+                    (o.action, o.text.as_str()),
+                    (action, want.to_string().as_str()),
+                    "{mode:?} 1 tap {}", i + 1
+                );
+            }
+            // Next tap loops back to '.'.
+            let o = k.key(1, 500);
+            assert_eq!((o.action, o.text.as_str()), (Action::Replace, "."));
+        }
+        // Full-width ａｂｃ / ＡＢＣ key 1 mirrors it with full-width symbols.
+        let full_one = "．，＠－＿／：’”！？";
+        assert_eq!(FULL_ALPHA_GROUPS[1], full_one);
+        assert_eq!(FULL_ALPHA_UPPER_GROUPS[1], full_one);
+        assert_eq!(FULL_ALPHA_GROUPS[0], "　０");
+        assert_eq!(FULL_ALPHA_UPPER_GROUPS[0], "　０");
+        assert_eq!(full_one.chars().count(), 11);
+        for (ascii, full) in [
+            ('.', '．'), (',', '，'), ('!', '！'), ('?', '？'), ('-', '－'), ('@', '＠'),
+            ('_', '＿'), ('/', '／'), (':', '：'),
+        ] {
+            assert!(full_one.contains(full), "full-width key 1 is missing {full:?}");
+            assert_eq!(to_halfwidth_char(full), ascii, "{full:?} converts back to {ascii:?}");
+        }
+        // The full-width quotes are the typographic ’ ” pair.
+        assert!(full_one.contains('’') && full_one.contains('”'), "full-width quotes");
+        for mode in [InputMode::FullAlpha, InputMode::FullAlphaUpper] {
+            let mut k = AquosKeypad::new(Layout::Keta, mode);
+            let chars: Vec<char> = full_one.chars().collect();
+            for (i, want) in chars.iter().enumerate() {
+                let o = k.key(1, 100 + i as u64);
+                let action = if i == 0 { Action::Append } else { Action::Replace };
+                assert_eq!(
+                    (o.action, o.text.as_str()),
+                    (action, want.to_string().as_str()),
+                    "{mode:?} 1 tap {}", i + 1
+                );
+            }
+            let o = k.key(1, 500);
+            assert_eq!((o.action, o.text.as_str()), (Action::Replace, "．"));
+        }
+    }
+
+    #[test]
+    fn symbol_mode_groups_cover_halfwidth_and_fullwidth_symbols() {
+        // 記号 mode: 1–5 half-width ASCII sets, 6–0 full-width symbols /
+        // punctuation; every group cycles and loops back to its first entry.
+        let expect: [&str; 10] = [
+            "＠＃＄％＆＊＾＿｜￥", // 0
+            ".,!?-_'\"",           // 1
+            "@/:;#&",              // 2
+            "()[]{}<>",            // 3
+            "+-*/=%^",             // 4
+            "~|\\$¥",              // 5
+            "。、．，・…",           // 6
+            "「」『』（）【】",          // 7
+            "？！：；／＼",            // 8
+            "＋－×÷＝ー〜",           // 9
+        ];
+        for (key, group) in expect.iter().enumerate() {
+            assert_eq!(SYMBOL_GROUPS[key], *group, "SYMBOL_GROUPS[{key}]");
+            let mut k = AquosKeypad::new(Layout::Keta, InputMode::Symbol);
+            let chars: Vec<char> = group.chars().collect();
+            for (i, want) in chars.iter().enumerate() {
+                let o = k.key(key as i32, 100 + i as u64);
+                let action = if i == 0 { Action::Append } else { Action::Replace };
+                assert_eq!(
+                    (o.action, o.text.as_str(), o.consumed, o.mode),
+                    (action, want.to_string().as_str(), true, InputMode::Symbol),
+                    "記号 key {key} tap {}", i + 1
+                );
+            }
+            // Loop back to the first entry.
+            let o = k.key(key as i32, 900);
+            assert_eq!((o.action, o.text.as_str()), (Action::Replace, chars[0].to_string().as_str()));
+            // Every character in a group is distinct (no dead taps).
+            let mut seen = std::collections::BTreeSet::new();
+            assert!(chars.iter().all(|c| seen.insert(*c)), "記号 key {key} has duplicates");
+        }
+        // The main half-width symbols (. , ! ? - _ ' " @ / : ; # & ( ) [ ] \
+        // { } < > + - * / = % ^ ~ | \ $ ¥) are all reachable in 記号 mode.
+        let all: String = SYMBOL_GROUPS.iter().copied().collect();
+        for c in ". , ! ? - _ ' \" @ / : ; # & ( ) [ ] { } < > + = % ^ ~ | \\ $ ¥".split(' ') {
+            assert!(all.contains(c), "記号 mode is missing half-width {c:?}");
+        }
+        for c in [
+            '。', '、', '．', '，', '・', '…', '「', '」', '『', '』', '（', '）', '【', '】',
+            '？', '！', '：', '；', '／', '＼', '＋', '－', '×', '÷', '＝', 'ー', '〜',
+            '＠', '＃', '＄', '％', '＆', '＊', '＾', '＿', '｜', '￥',
+        ] {
+            assert!(all.contains(c), "記号 mode is missing full-width {c:?}");
+        }
     }
 
     #[test]
@@ -2991,19 +3571,31 @@ mod tests {
         assert_eq!(o.action, Action::Enter, "ケータイ idle * is 改行 (S-Shoin)");
         let next = cycle_char_variant("ﾊ\u{ff9f}", true).unwrap().text;
         assert_eq!(next, "ﾊ");
-        // ポケベル is the S-Shoin matrix in every mode: even in ｱｲｳ mode
-        // 6,1 → は; * → ば; * → ぱ; * → は.
+        // ポケベル ｱｲｳ uses the same matrix positions as full width, but
+        // the output is half-width: 6,1 → ﾊ; * → ﾊﾞ; * → ﾊﾟ; * → ﾊ.
         let mut p = Sim::new(Layout::Pager, InputMode::HalfKatakana);
         p.tap(6);
         assert_eq!(p.k.pending_display(), "6…");
         p.tap(1);
-        assert_eq!(p.preview, "は");
+        assert_eq!(p.preview, "ﾊ");
         p.tap(KEY_STAR);
-        assert_eq!(p.preview, "ば");
+        assert_eq!(p.preview, "ﾊ\u{ff9e}");
         p.tap(KEY_STAR);
-        assert_eq!(p.preview, "ぱ");
+        assert_eq!(p.preview, "ﾊ\u{ff9f}");
         p.tap(KEY_STAR);
-        assert_eq!(p.preview, "は");
+        assert_eq!(p.preview, "ﾊ");
+        // ポケベル ｱｲｳ `#` is the half-width punctuation loop.
+        p.rest();
+        p.tap(KEY_POUND);
+        assert_eq!(p.preview, "､");
+        p.tap(KEY_POUND);
+        assert_eq!(p.preview, "｡");
+        p.tap(KEY_POUND);
+        assert_eq!(p.preview, "?");
+        p.tap(KEY_POUND);
+        assert_eq!(p.preview, "!");
+        p.rest();
+        assert_eq!(p.text(), "ﾊ!", "ﾊ was committed, then the loop settled on !");
         // ポケベル か-row: 2,1 → か; * → が; 4,3 → つ; * → っ; * → づ.
         let mut pj = Sim::new(Layout::Pager, InputMode::Kanji);
         pj.tap(2); pj.tap(1);
