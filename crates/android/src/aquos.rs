@@ -482,13 +482,17 @@ fn pager_cell(first: u8, second: u8) -> Option<char> {
 }
 
 /// One character of full-width ASCII (Ａ, ０, ？, ＿, …, U+FF01..U+FF5E) to its
-/// half-width ASCII counterpart. The full-width space becomes an ASCII space
-/// and `￥` (U+FFE5) becomes `¥` (U+00A5). Anything else is left as it is.
+/// half-width ASCII counterpart. The full-width space becomes an ASCII space,
+/// `￥` (U+FFE5) becomes `¥` (U+00A5) and the spacing voiced / semi-voiced
+/// marks `゛` / `゜` become the half-width combining `ﾞ` (U+FF9E) / `ﾟ` (U+FF9F).
+/// Anything else is left as it is.
 fn to_halfwidth_char(c: char) -> char {
     match c {
         '\u{3000}' => ' ',
         '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
         '￥' => '¥',
+        '゛' => '\u{ff9e}',
+        '゜' => '\u{ff9f}',
         _ => c,
     }
 }
@@ -564,7 +568,8 @@ fn halfwidth_katakana(c: char) -> Option<char> {
 ///   one-shot Shift is armed for this character; digits and symbols → ASCII.
 /// - ABC: full-width Latin → ASCII upper case; digits and symbols → ASCII.
 /// - 123 / 記号: full-width digits, Latin and ASCII-looking symbols → ASCII
-///   (kana cells are left as they are).
+///   and the spacing `゛` / `゜` → combining `ﾞ` / `ﾟ` (kana cells are left as
+///   they are).
 fn pager_cell_output(mode: InputMode, c: char, shifted: bool) -> char {
     match mode {
         InputMode::HalfKatakana => to_halfwidth_char(halfwidth_katakana(c).unwrap_or(c)),
@@ -2086,7 +2091,7 @@ mod tests {
                         "{first}{second} = {text:?} must be half-width"
                     );
                     assert!(
-                        !('\u{3041}'..='\u{3096}').contains(&c),
+                        !('\u{3041}'..='\u{3096}').contains(&c) && c != '゛' && c != '゜',
                         "{first}{second} = {text:?} must not be hiragana"
                     );
                 }
@@ -2153,21 +2158,23 @@ mod tests {
         assert_eq!(cell(InputMode::AlphaUpper, 2, 6), "F");
         assert_eq!(cell(InputMode::AlphaUpper, 6, 7), "?");
         assert_eq!(cell(InputMode::AlphaUpper, 6, 0), "/");
-        // 記号: symbols and punctuation come out as ASCII half-width; the
-        // full-width symbols remain available in the full-width modes (Kanji etc.).
+        // 記号: symbols and punctuation come out as ASCII half-width (for
+        // example `67`→?, `84`→), `04`→ﾞ, `05`→ﾟ); the full-width symbols remain
+        // available in the full-width modes (Kanji etc.).
         for (first, second, want) in [
             (6, 7, "?"), (6, 8, "!"), (6, 0, "/"), (7, 6, "¥"), (7, 7, "&"),
             (8, 2, "("), (8, 4, ")"), (8, 6, "*"), (8, 7, "#"), (8, 8, "_"),
-            (1, 6, "A"), (0, 6, "6"), (2, 1, "か"),
+            (1, 6, "A"), (0, 6, "6"), (2, 1, "か"), (0, 4, "\u{ff9e}"), (0, 5, "\u{ff9f}"),
         ] {
             assert_eq!(cell(InputMode::Symbol, first, second), want, "記号 {first}{second}");
         }
-        // 記号 mode matrix: no full-width ASCII in any cell.
+        // 記号 mode matrix: no full-width ASCII and no spacing ゛ / ゜ in any cell.
         for first in 0..=9u8 {
             for second in 0..=9u8 {
                 let text = cell(InputMode::Symbol, first as i32, second as i32);
                 assert!(
-                    !text.chars().any(|c| ('\u{ff01}'..='\u{ff5e}').contains(&c)),
+                    !text.chars().any(|c| ('\u{ff01}'..='\u{ff5e}').contains(&c)
+                        || c == '゛' || c == '゜'),
                     "記号 {first}{second} = {text:?} must be half-width"
                 );
             }
