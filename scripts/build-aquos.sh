@@ -176,11 +176,15 @@ echo "== Resources (aapt2, minSdk 27)"
 # classes and JNI symbols stay under io.github.sweetime (and the manifest lists
 # component names fully qualified). --custom-package keeps R.java under
 # io.github.sweetime so "R.*" references in the existing classes resolve.
+# --replace-version is REQUIRED: aapt2 only injects --version-code/--version-name
+# when the manifest has no such attributes. AndroidManifest.xml hardcodes the
+# source defaults (30002 / 3.0.2-sw2.4.0), so without this flag every release
+# APK silently came out as 3.0.2-sw2.4.0 (v3.0.3 could never upgrade past 3.0.2).
 "$BT/aapt2" link -o "$WORK/base.apk" -I "$PLATFORM" \
   --manifest "$ROOT/android/app/AndroidManifest.xml" \
   --custom-package io.github.sweetime \
   --min-sdk-version 27 --target-sdk-version 36 \
-  --version-code "$VERSION_CODE" --version-name "$VERSION" \
+  --version-code "$VERSION_CODE" --version-name "$VERSION" --replace-version \
   -A "$WORK/assets" -0 dict -0 swz \
   --java "$WORK/gen" "$WORK/res-app.zip" "$WORK/res-icon.zip"
 
@@ -229,6 +233,12 @@ EOF
   --out "$OUT/$APK_NAME" "$WORK/aligned.apk"
 
 echo "== Verify"
+BADGING="$("$BT/aapt2" dump badging "$OUT/$APK_NAME" | head -n1)"
+echo "$BADGING"
+case "$BADGING" in
+  *"versionCode='$VERSION_CODE'"*"versionName='$VERSION'"*) ;;
+  *) die "APK の versionCode/versionName が指定値と一致しません (expected $VERSION_CODE / $VERSION): $BADGING" ;;
+esac
 "$BT/apksigner" verify --verbose --print-certs "$OUT/$APK_NAME" | head -20
 "$BT/zipalign" -c -p 4 "$OUT/$APK_NAME" && echo "zipalign -c -p 4: OK"
 "$BT/aapt2" dump badging "$OUT/$APK_NAME" | head -6

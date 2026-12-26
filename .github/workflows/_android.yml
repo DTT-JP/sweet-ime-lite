@@ -85,6 +85,7 @@ jobs:
           bash tools/aquos_keys_test.sh
           bash tools/java_parser_test.sh
           bash tools/asset_catalog_test.sh
+          bash tools/version_order_test.sh
 
       - name: Build APK (armeabi-v7a / API 27)
         env:
@@ -92,6 +93,23 @@ jobs:
           VERSION_CODE: ${{ inputs.version-code }}
           APK_NAME: ${{ inputs.apk-name }}
         run: bash scripts/build-aquos.sh
+
+      # Guard for the "3.0.2 から上がらない" regression: the manifest hardcodes
+      # versionCode/versionName, so the APK must be checked against the values
+      # this workflow asked for (aapt2 --replace-version in build-aquos.sh).
+      - name: Verify APK version (versionName / versionCode)
+        env:
+          APK_NAME: ${{ inputs.apk-name }}
+          EXPECTED_VERSION: ${{ inputs.version-name }}
+          EXPECTED_CODE: ${{ inputs.version-code }}
+        run: |
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)"
+          BADGING="$("$BT/aapt2" dump badging "build/aquos/out/$APK_NAME" | head -n1)"
+          echo "$BADGING"
+          case "$BADGING" in
+            *"versionCode='$EXPECTED_CODE'"*"versionName='$EXPECTED_VERSION'"*) echo "APK version OK: $EXPECTED_VERSION ($EXPECTED_CODE)" ;;
+            *) echo "::error::APK の versionName/versionCode が期待値 ($EXPECTED_VERSION / $EXPECTED_CODE) と違います: $BADGING"; exit 1 ;;
+          esac
 
       - name: Verify JNI symbols and API 27 guards
         run: |

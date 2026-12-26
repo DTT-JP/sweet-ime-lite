@@ -97,6 +97,8 @@ public final class SettingsActivity extends Activity {
     private static final int C_BADGE_LINE = 0xFFCBD5E1;
     private static final int C_FALLBACK_BAR = 0xFFEEF2F7;
     private static final int C_FALLBACK_TEXT = 0xFF1F2937;
+    /** Highlight of a focused heading / note text block (D-pad reading steps). */
+    private static final int C_STEP_FOCUS = 0xFFE3ECF7;
 
     /** Shortcut badges of the 12-key menu: 1 2 3 4 5 6 7 8 9 * 0 # (aquos.rs JUMP_LABELS). */
     private static final String[] JUMP_BADGES = {
@@ -123,6 +125,10 @@ public final class SettingsActivity extends Activity {
 
     private int focusIndex = 0;
     private int pendingFocus = -1;
+    /** Next automatic 12-key jump index of a sub-page row (-1 on the top menu / once 12 are used). */
+    private int nextAutoJump = -1;
+    /** Direction of the last D-pad move (+1 down, -1 up) for text-block scroll alignment. */
+    private int navDir = 1;
     private int aquosLastKeyCode;
     private int lastRecordedKey;
 
@@ -164,6 +170,10 @@ public final class SettingsActivity extends Activity {
         String baseTitle = "";
         boolean confirmArmed;
         Runnable confirmAction;
+        /** True for a heading / note block: navigated by the D-pad to read, never activated. */
+        boolean textStep;
+        /** Re-evaluated by refreshAll() so toggles / cycles show their current value. */
+        Supplier<String> valueText;
 
         Row(View view, TextView title, TextView value, TextView badge) {
             this.view = view;
@@ -195,7 +205,10 @@ public final class SettingsActivity extends Activity {
         titleBar.setTypeface(Typeface.DEFAULT_BOLD);
         titleBar.setGravity(Gravity.CENTER_VERTICAL);
         titleBar.setSingleLine(true);
-        titleBar.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        // Long page titles marquee (left-right scroll) instead of stopping at "…".
+        titleBar.setEllipsize(android.text.TextUtils.TruncateAt.MARQUEE);
+        titleBar.setMarqueeRepeatLimit(-1);
+        titleBar.setSelected(true);
         titleBar.setIncludeFontPadding(false);
         titleBar.setPadding(dp(10), 0, dp(10), 0);
         titleBar.setBackgroundColor(C_HEADER);
@@ -540,6 +553,10 @@ public final class SettingsActivity extends Activity {
     }
 
     private void moveFocus(int dir) {
+        // A long heading / note (release notes, diagnostics, licence) scrolls
+        // page by page first, so the D-pad can read it from top to bottom
+        // before moving on to the next item (and before jumping to a button).
+        if (scrollFocusedText(dir)) return;
         int n = rows.size();
         if (n == 0) return;
         int cur = focusIndex;
@@ -547,9 +564,45 @@ public final class SettingsActivity extends Activity {
             int next = cur < 0 ? (dir > 0 ? k - 1 : n - k) : ((cur + dir * k) % n + n) % n;
             Row r = rows.get(next);
             if (r.view.getVisibility() != View.VISIBLE) continue;
+            navDir = dir;
             requestRowFocus(next);
             return;
         }
+    }
+
+    /**
+     * Scrolls inside the focused text block when it continues above/below the
+     * visible part of the ScrollView. Returns true when the D-pad press was
+     * used for scrolling (focus stays on the block).
+     */
+    private boolean scrollFocusedText(int dir) {
+        if (scroll == null || rows.isEmpty()) return false;
+        Row r = currentRow();
+        if (r == null || !r.textStep) return false;
+        int vh = scroll.getHeight();
+        if (vh <= 0) return false;
+        int top = r.view.getTop();
+        int bottom = top + r.view.getHeight();
+        int sy = scroll.getScrollY();
+        int page = Math.max(dp(48), vh * 3 / 4);
+        if (dir > 0) {
+            if (bottom > sy + vh) {
+                int ty = Math.min(sy + page, bottom - vh);
+                if (ty > sy) {
+                    scroll.smoothScrollTo(0, ty);
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (top < sy) {
+            int ty = Math.max(sy - page, top);
+            if (ty < sy) {
+                scroll.smoothScrollTo(0, ty);
+                return true;
+            }
+        }
+        return false;
     }
 
     private void adjustFocus(int dir) {
@@ -573,8 +626,34 @@ public final class SettingsActivity extends Activity {
         focusIndex = rows.indexOf(chosen);
         if (!chosen.view.hasFocus()) chosen.view.requestFocus();
         for (Row r : rows) applyRowFocus(r, r == chosen || r.view.hasFocus());
-        ensureVisible(chosen.view);
+        if (chosen.textStep) scrollTextStepIntoView(chosen.view, navDir >= 0);
+        else ensureVisible(chosen.view);
         updateSoftKeys();
+    }
+
+    /**
+     * Brings a heading / note block into view. A block taller than the screen is
+     * aligned to its top when moving down and to its bottom when moving up, so
+     * scrollFocusedText() can then walk through the rest a page at a time.
+     */
+    private void scrollTextStepIntoView(View v, boolean fromTop) {
+        if (v == null || scroll == null) return;
+        scroll.post(() -> {
+            if (v.getParent() == null || scroll == null) return;
+            int vh = scroll.getHeight();
+            if (vh <= 0) return;
+            int top = Math.max(0, v.getTop() - dp(2));
+            int bottom = v.getTop() + v.getHeight();
+            int cur = scroll.getScrollY();
+            int target;
+            if (bottom - top <= vh) {
+                if (top >= cur && bottom <= cur + vh) return; // already fully visible
+                target = top < cur ? top : bottom - vh;
+            } else {
+                target = fromTop ? top : bottom - vh;
+            }
+            scroll.smoothScrollTo(0, Math.max(0, target));
+        });
     }
 
     private void ensureVisible(View v) {
@@ -587,6 +666,11 @@ public final class SettingsActivity extends Activity {
     }
 
     private void activateRow(Row row) {
+        if (row.textStep) {
+            // Headings / notes are reading steps: Center does nothing.
+            updateSoftKeys();
+            return;
+        }
         if (row.confirmArmed) {
             row.confirmArmed = false;
             Runnable action = row.confirmAction;
@@ -695,6 +779,9 @@ public final class SettingsActivity extends Activity {
         main.removeCallbacks(resetConfirm);
         box.removeAllViews();
         scroll.scrollTo(0, 0);
+        // Sub-pages also get 12-key jump numbers on their rows (1..9, *, 0, #).
+        nextAutoJump = page.equals(MAIN) ? -1 : 0;
+        navDir = 1;
         switch (page) {
             case SHIFT_KEY:
                 shiftKeyPage();
@@ -805,6 +892,7 @@ public final class SettingsActivity extends Activity {
         t.setPadding(dp(10), dp(10), dp(10), dp(4));
         box.addView(t, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        addTextStep(t);
     }
 
     private TextView addNote(String s) {
@@ -813,7 +901,31 @@ public final class SettingsActivity extends Activity {
         t.setLineSpacing(0, 1.1f);
         box.addView(t, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        addTextStep(t);
         return t;
+    }
+
+    /**
+     * Registers a heading / note as a D-pad step. The D-pad walks through the
+     * page in visual order (text blocks and buttons), so long bodies such as
+     * the update release notes can be read from top to bottom instead of the
+     * focus skipping straight to the buttons below them.
+     */
+    private void addTextStep(TextView t) {
+        t.setFocusable(true);
+        t.setFocusableInTouchMode(true);
+        Row row = new Row(t, null, null, null);
+        row.textStep = true;
+        t.setOnFocusChangeListener((v, focused) -> {
+            if (focused) {
+                focusIndex = rows.indexOf(row);
+                clearOtherConfirm(row);
+            }
+            applyRowFocus(row, focused);
+            if (focused) ensureVisible(v);
+            updateSoftKeys();
+        });
+        rows.add(row);
     }
 
     private void addRowDivider() {
@@ -832,6 +944,10 @@ public final class SettingsActivity extends Activity {
     }
 
     private void applyRowFocus(Row row, boolean focused) {
+        if (row.textStep) {
+            row.view.setBackgroundColor(focused ? C_STEP_FOCUS : C_BG);
+            return;
+        }
         boolean editActive = row.field != null && row.field.hasFocus();
         boolean rowActive = focused && !editActive;
         if (row.field == null) {
@@ -849,10 +965,35 @@ public final class SettingsActivity extends Activity {
             row.badge.setBackground(badgeBackground(rowActive));
             row.badge.setTextColor(rowActive ? C_FOCUS : C_HEADER);
         }
+        // Long item names / values scroll left-right while their row is focused (marquee).
+        marqueeOnFocus(row.title, rowActive);
+        marqueeOnFocus(row.value, rowActive);
+    }
+
+    /** Enables the horizontal marquee scroll on a focused single-line TextView. */
+    private static void marqueeOnFocus(TextView t, boolean focused) {
+        if (t == null) return;
+        if (focused) {
+            if (t.getEllipsize() != android.text.TextUtils.TruncateAt.MARQUEE) {
+                t.setEllipsize(android.text.TextUtils.TruncateAt.MARQUEE);
+                t.setMarqueeRepeatLimit(-1);
+            }
+            t.setSelected(true);
+        } else if (t.isSelected()) {
+            t.setSelected(false);
+            t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        }
+    }
+
+    /** Next free 12-key jump index for a sub-page row, or -1 when the top menu / all 12 are used. */
+    private int takeAutoJump() {
+        if (nextAutoJump < 0 || nextAutoJump >= JUMP_BADGES.length) return -1;
+        return nextAutoJump++;
     }
 
     private Row newRow(int jump, String titleText, Supplier<String> valueText,
                        Runnable click, IntConsumer adjust) {
+        if (jump < 0) jump = takeAutoJump();
         LinearLayout v = new LinearLayout(this);
         v.setOrientation(LinearLayout.HORIZONTAL);
         v.setGravity(Gravity.CENTER_VERTICAL);
@@ -894,6 +1035,7 @@ public final class SettingsActivity extends Activity {
 
         Row row = new Row(v, title, value, badge);
         row.jump = jump;
+        row.valueText = valueText;
         row.baseTitle = titleText;
         row.click = click;
         row.adjust = adjust;
@@ -930,6 +1072,7 @@ public final class SettingsActivity extends Activity {
     }
 
     private Row addFieldRow(String label, EditText edit) {
+        int jump = takeAutoJump();
         LinearLayout v = new LinearLayout(this);
         v.setOrientation(LinearLayout.HORIZONTAL);
         v.setGravity(Gravity.CENTER_VERTICAL);
@@ -939,13 +1082,24 @@ public final class SettingsActivity extends Activity {
         v.setFocusable(true);
         v.setFocusableInTouchMode(true);
         v.setClickable(true);
+        TextView badge = null;
+        if (jump >= 0 && jump < JUMP_BADGES.length) {
+            badge = text(JUMP_BADGES[jump], 11, C_HEADER);
+            badge.setTypeface(Typeface.DEFAULT_BOLD);
+            badge.setGravity(Gravity.CENTER);
+            badge.setBackground(badgeBackground(false));
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(24), dp(20));
+            blp.rightMargin = dp(6);
+            v.addView(badge, blp);
+        }
         TextView lab = text(label, 14, C_ROW_TEXT);
         lab.setSingleLine(true);
         v.addView(lab, new LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.WRAP_CONTENT));
         edit.setFocusable(true);
         edit.setFocusableInTouchMode(true);
         v.addView(edit, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        Row row = new Row(v, lab, null, null);
+        Row row = new Row(v, lab, null, badge);
+        row.jump = jump;
         row.field = edit;
         v.setOnClickListener(x -> {
             edit.requestFocus();
@@ -1045,6 +1199,15 @@ public final class SettingsActivity extends Activity {
     }
 
     private void refreshAll() {
+        // Re-evaluate every row's value supplier first so toggles / cycles / choices
+        // show their current state (e.g. アップデートを自動で確認 ON→OFF), then the
+        // explicit per-page refreshers.
+        for (Row r : rows) {
+            if (r.valueText != null && r.value != null) {
+                String v = r.valueText.get();
+                r.value.setText(v == null ? "" : v);
+            }
+        }
         for (Runnable r : refreshers) r.run();
         boolean inEdit = getCurrentFocus() instanceof EditText;
         for (Row r : rows) {
@@ -1060,6 +1223,7 @@ public final class SettingsActivity extends Activity {
 
     private String centerLabel(Row r) {
         if (r == null) return "決定";
+        if (r.textStep) return "決定";
         if (r.confirmArmed) return "決定";
         if (r.adjust != null) return "切替";
         if (r.field != null) return "入力";
@@ -1688,6 +1852,8 @@ public final class SettingsActivity extends Activity {
         addNote("今のバージョン: " + Updater.current(this));
         addNote("更新先は SweetIME Lite の GitHub Releases です。"
                 + "オフラインや固定版で使うときは自動確認をOFFにできます。");
+        // Keep the action row's title/value (更新 / 確認 / 取消) in sync on every refreshAll().
+        refreshers.add(this::updateUpdate);
         updateUpdate();
     }
 
@@ -1706,7 +1872,9 @@ public final class SettingsActivity extends Activity {
                     : "今のバージョン: " + current);
             String notes = newer && !state.updating() ? rel.notes : "";
             if (notes == null) notes = "";
-            if (notes.length() > 800) notes = notes.substring(0, 800) + "…";
+            // Release notes are read top to bottom with the D-pad now, so show them in
+            // full (the old 800-character cut hid the end of every release note).
+            if (notes.length() > 8000) notes = notes.substring(0, 8000) + "…";
             updateNotes.setText(notes);
             updateNotes.setVisibility(notes.isEmpty() ? View.GONE : View.VISIBLE);
         }

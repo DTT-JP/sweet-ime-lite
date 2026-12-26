@@ -52,9 +52,9 @@ final class Updater {
     static final String AUTO_CHECK = "update_check";
     /** Which releases to offer (CHANNEL_STABLE...); unset follows the running build. */
     static final String UPDATE_CHANNEL = "update_channel";
-    static final int CHANNEL_STABLE = 0;
-    static final int CHANNEL_BETA = 1;
-    static final int CHANNEL_ALPHA = 2;
+    static final int CHANNEL_STABLE = VersionOrder.CHANNEL_STABLE;
+    static final int CHANNEL_BETA = VersionOrder.CHANNEL_BETA;
+    static final int CHANNEL_ALPHA = VersionOrder.CHANNEL_ALPHA;
     /** Sent back to SettingsActivity by the installer session. */
     static final String ACTION_INSTALL_STATUS = "com.dttjp.sweetimelite.INSTALL_STATUS";
     /** Proves a status intent belongs to the session this activity started. */
@@ -105,81 +105,25 @@ final class Updater {
         }
     }
 
-    /** Without the leading `v` and the build metadata after `+`. */
-    private static String strip(String v) {
-        v = v.trim();
-        if (v.startsWith("v")) v = v.substring(1);
-        return v.split("\\+", 2)[0];
-    }
-
-    /** `1.2.3` as numbers; a pre-release suffix is ignored. */
-    private static long[] parse(String v) {
-        String core = strip(v).split("-", 2)[0];
-        String[] parts = core.split("\\.");
-        long[] out = new long[Math.max(parts.length, 3)];
-        for (int i = 0; i < parts.length; i++) {
-            try {
-                out[i] = Long.parseLong(parts[i]);
-            } catch (NumberFormatException e) {
-                out[i] = 0;
-            }
-        }
-        return out;
-    }
-
     /**
-     * Semantic Versioning precedence: 1.0.0-beta.2 < 1.0.0-beta.10 < 1.0.0.
-     * Same as compare_versions in crates/settings/src/update.rs.
+     * Version ordering / channel rules live in {@link VersionOrder} (pure Java,
+     * host-tested by tools/version_order_test.sh). The -sw2.4.0 suffix of
+     * 3.0.2-sw2.4.0 is build metadata, not a pre-release tag.
      */
     static int compare(String a, String b) {
-        long[] x = parse(a);
-        long[] y = parse(b);
-        for (int i = 0; i < Math.max(x.length, y.length); i++) {
-            long m = i < x.length ? x[i] : 0;
-            long n = i < y.length ? y[i] : 0;
-            if (m != n) return Long.compare(m, n);
-        }
-        String[] pa = strip(a).split("-", 2);
-        String[] pb = strip(b).split("-", 2);
-        // A release follows its pre-releases (1.0.0-alpha.1 -> 1.0.0).
-        if (pa.length == 1 || pb.length == 1) return Integer.compare(pb.length, pa.length);
-        String[] ia = pa[1].split("\\.");
-        String[] ib = pb[1].split("\\.");
-        for (int i = 0; i < Math.min(ia.length, ib.length); i++) {
-            Long m = number(ia[i]);
-            Long n = number(ib[i]);
-            int order;
-            if (m != null && n != null) order = Long.compare(m, n);
-            else if (m != null) order = -1;
-            else if (n != null) order = 1;
-            else order = ia[i].compareTo(ib[i]);
-            if (order != 0) return order;
-        }
-        return Integer.compare(ia.length, ib.length);
-    }
-
-    private static Long number(String s) {
-        if (s.isEmpty() || !s.chars().allMatch(Character::isDigit)) return null;
-        try {
-            return Long.parseLong(s);
-        } catch (NumberFormatException e) {
-            return null;
-        }
+        return VersionOrder.compare(a, b);
     }
 
     /** Alpha pre-releases are on the alpha channel, other pre-releases (beta, rc) on beta. */
     static int channelOf(String version) {
-        String[] parts = strip(version).split("-", 2);
-        if (parts.length == 1) return CHANNEL_STABLE;
-        return parts[1].startsWith("alpha") ? CHANNEL_ALPHA : CHANNEL_BETA;
+        return VersionOrder.channelOf(version);
     }
 
     static boolean isNewer(String latest, String current) {
-        return compare(latest, current) > 0;
-    }
-
-    private static boolean isPrerelease(String v) {
-        return v.split("\\+", 2)[0].contains("-");
+        // dev-<short sha> builds are manual test builds of the dev branch: a published
+        // stable release is not an upgrade for them (it would install older code).
+        if (VersionOrder.isDevBuild(current)) return false;
+        return VersionOrder.isNewer(latest, current);
     }
 
     // ---- Check ----
